@@ -5,7 +5,7 @@
   "description": "Open-source chess trainer: openings, local engine games, move classification, puzzles, spaced-repetition drills.",
   "license": "MIT",
   "scripts": {
-    "test": "node --test tests/core.test.js tests/engine.test.js tests/app-data.test.js",
+    "test": "node --test tests/core.test.js tests/engine.test.js tests/app-data.test.js tests/training.test.js",
     "test:browser": "node tests/browser-smoke.mjs",
     "serve": "python3 -m http.server 8000"
   }

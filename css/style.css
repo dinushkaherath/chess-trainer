@@ -56,3 +56,16 @@ table.stats{border-collapse:collapse}table.stats td,table.stats th{padding:4px 1
 footer{padding:0 16px 18px}
 a{color:var(--accent)}
 @media(max-width:760px){main{padding:0 8px 12px}#panel{max-width:none}header{padding:8px}}
+.coach{background:var(--panel2);border-left:4px solid var(--accent);border-radius:8px;padding:10px 12px;margin:8px 0}
+.coach b{color:var(--accent)}
+.planItem{display:flex;gap:10px;align-items:flex-start;padding:10px;border:1px solid #45423e;border-radius:10px;margin:8px 0;cursor:pointer}
+.planItem:hover{border-color:var(--accent)}
+.planItem.done{opacity:.65}
+.planItem .box{font-size:20px;line-height:1.2}
+.planItem .mins{margin-left:auto;color:var(--muted);white-space:nowrap}
+.weakBar{height:8px;background:#3a3835;border-radius:4px;overflow:hidden;margin:3px 0 8px}
+.weakBar>div{height:100%;background:#e6912c}
+.egItem{padding:8px 10px;cursor:pointer;border:1px solid #45423e;border-radius:8px;margin:6px 0}
+.egItem:hover,.egItem.sel{background:var(--panel2);border-color:var(--accent)}
+
+@media(max-width:760px){body[data-tab=today] #panel{order:-1;width:100%}}

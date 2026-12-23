@@ -27,8 +27,21 @@ until they stick.
   resurface as retry drills (SM-2-style scheduling).
 - **Puzzles** — daily + random tactics (mate, fork, pin, skewer, back rank,
   smothered mate…), hints, puzzle rating.
-- **Progress** — estimated rating, W/D/L, opening-quiz accuracy, lifetime
-  move-rank counts. Export your data as JSON.
+- **Today — daily training plan** — goal minutes (10/20/30), plan
+  (puzzles → opening drill → mistake retry → endgame → game+review),
+  streak, and a **coach** that picks your next drill from your actual
+  error patterns. Curriculum topics by rating band.
+- **Weakness dashboard** — serious-error rate by phase
+  (opening/middlegame/endgame), weakest puzzle theme and opening family,
+  blunder rate. Today's plan targets your weakest area automatically.
+- **Endgame trainer** — 10 basic endgames vs the engine with lessons:
+  K+Q/K+R/two-bishop mates, opposition, pawn square, Lucena, Philidor,
+  rook-pawn draw, queen vs pawn, breakthrough.
+- **Review explanations** — key moments say *why* (en prise, missed mate,
+  early queen, passive king…) and end with a coach next step.
+- **Progress** — estimated rating, recommended opponent level (play
+  slightly above you), W/D/L, quiz accuracy, lifetime move ranks.
+  Export your data as JSON.
 - **PGN/FEN** import & export, analysis mode (move either side with live
   engine lines), keyboard ←/→/F.
 - **Offline & private** — no account, no tracking, no network at runtime.
@@ -65,6 +78,8 @@ Deploy: push to GitHub and enable **Settings → Pages → Deploy from branch**
 | `js/classify.js` | Move classification + accuracy |
 | `js/openings-data.js` | 433 opening lines (see data notes) |
 | `js/puzzles-data.js` | 24 curated tactical puzzles |
+| `js/training.js` | Daily plan, weakness tracking, coach, endgames, explanations |
+| `docs/LEARNING-AUDIT.md` | Honest audit vs chess.com/lichess + roadmap |
 | `js/app.js` | UI: board, play/openings/puzzles/progress, review, SRS drills |
 | `data/build-openings.py` | Regenerates openings data from source |
 
@@ -95,5 +110,5 @@ separately-licensed engine worker; the UCI-style search API in
 
 - Import a Lichess puzzle subset (CC0) for thousands of puzzles
 - Optional Stockfish WASM worker (separately licensed) for deeper analysis
-- Endgame trainer, clock modes, opening explorer stats
+- Clock modes + time-trouble weakness, opening explorer stats, username import (lichess/chess.com), blunder-guard mode
 - Drag-and-drop pieces (click-to-move works everywhere today)

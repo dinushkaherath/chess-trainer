@@ -10,11 +10,13 @@ const store = {
   get(k, d) { try { const v = localStorage.getItem('ct:' + k); return v ? JSON.parse(v) : d; } catch (e) { return d; } },
   set(k, v) { try { localStorage.setItem('ct:' + k, JSON.stringify(v)); } catch (e) {} }
 };
-let stats = store.get('stats', { games:0, wins:0, draws:0, losses:0, cls:{}, quizRight:0, quizWrong:0, puzzlesSolved:0, puzzleRating:1000, estRating:900, reviews:0 });
+let stats = Object.assign({ games:0, wins:0, draws:0, losses:0, cls:{}, quizRight:0, quizWrong:0, puzzlesSolved:0, puzzleRating:1000, estRating:900, reviews:0 }, store.get('stats', {}));
+let weak = store.get('weak', null) || ChessTraining.emptyWeak();
+let daily = ChessTraining.rollDaily(store.get('daily', null));
 let mistakes = store.get('mistakes', []);      // {fen,san,bestSan,key,cpLoss,date,opening}
 let repertoire = store.get('repertoire', []);  // opening indexes/names
 let srs = store.get('srs', {});                // key -> {due,interval,ease,label,kind,ref}
-function saveAll(){ store.set('stats',stats); store.set('mistakes',mistakes.slice(0,200)); store.set('repertoire',repertoire); store.set('srs',srs); }
+function saveAll(){ store.set('stats',stats); store.set('mistakes',mistakes.slice(0,200)); store.set('repertoire',repertoire); store.set('srs',srs); store.set('weak',weak); store.set('daily',daily); }
 function srsAdd(key,label,kind,ref,good){
   const now=Date.now(), cur=srs[key]||{interval:0,ease:2.5};
   cur.interval = good ? Math.max(1, Math.round((cur.interval||0.5)*cur.ease)) : 0;
@@ -54,6 +56,8 @@ let analysisMode=false, gameOver=false, thinking=false;
 let openingCtx=null;             // {op, ply, quizColor}
 let puzzleCtx=null;              // {pz, step}
 let retryCtx=null;               // {fen,bestUci}
+let endgameCtx=null;             // {eg, player, plies}
+let puzzleStreak=0;
 const ANALYSIS={depth:3,multiPv:3,movetimeMs:1200};
 
 function curFen(){ if(viewPly==null) return game.fen();
@@ -215,6 +219,7 @@ function showClassification(c, san){
 function humanTurn(){
   if(mode==='quiz') return openingCtx && game.turn()===openingCtx.quizColor;
   if(mode==='puzzle') return !!puzzleCtx;
+  if(mode==='endgame') return !!endgameCtx && game.turn()===endgameCtx.player;
   if(mode==='learn') return false;
   if(analysisMode) return true;
   return mode==='play' && !gameOver && game.turn()===playerColor;
@@ -247,6 +252,7 @@ async function doHumanMove(uci){
   selected=null; legalCache=[]; hintSq=[]; viewPly=null;
   if(mode==='quiz') return quizMove(uci);
   if(mode==='puzzle') return puzzleMove(uci);
+  if(mode==='endgame') return endgameMove(uci);
   if(retryCtx) return retryMove(uci);
   const fenBefore=game.fen(), ply=game.history().length;
   const mv=game.move(uci); if(!mv) return;
@@ -258,6 +264,8 @@ async function doHumanMove(uci){
 }
 function recordClass(c,fenBefore,mv){
   stats.cls[c.key]=(stats.cls[c.key]||0)+1;
+  const ply=game.history().length-1;
+  ChessTraining.recordWeak(weak,{phase:ChessTraining.phaseOf(fenBefore,ply),bad:['mistake','blunder','miss'].includes(c.key)});
   if(['mistake','blunder','miss'].includes(c.key)){
     mistakes.unshift({fen:fenBefore,san:mv.san,bestSan:c.bestSan,bestUci:c.bestUci,key:c.key,cpLoss:c.cpLoss,date:Date.now()});
     srsAdd('mistake:'+fenBefore,'Retry: '+mv.san+' was a '+c.label,'mistake',fenBefore,false);
@@ -323,15 +331,21 @@ async function reviewGame(){
     $('reviewOut').innerHTML='<p>Analyzing… '+(i+1)+'/'+h.length+'</p>';
   }
   stats.reviews++; saveAll();
+  completePlan('game');
+  const myBlunders=keyMoments.filter(km=>km.ply%2===(playerColor==='w'?0:1)&&km.c.key==='blunder').length;
   const accW=Classify.accuracyFromWinLosses(losses.w), accB=Classify.accuracyFromWinLosses(losses.b);
   const order=['brilliant','great','best','excellent','good','book','inaccuracy','miss','mistake','blunder'];
   let html='<h3>Game review</h3><p>Accuracy — White <b>'+accW+'%</b> · Black <b>'+accB+'%</b></p><table class="stats">';
   order.forEach(k=>{ if(counts[k]) html+='<tr><td style="color:'+Classify.LABELS[k].color+'">'+Classify.LABELS[k].icon+' '+Classify.LABELS[k].label+'</td><td>'+counts[k]+'</td></tr>'; });
   html+='</table>';
   if(keyMoments.length){ html+='<h4>Key moments (tap to view / retry)</h4>';
-    keyMoments.forEach((km,idx)=>{ html+='<div class="keyMoment" data-km="'+idx+'"><span style="color:'+km.c.color+'">'+km.c.icon+' '+(Math.floor(km.ply/2)+1)+(km.ply%2?'… ':' ')+km.san+' — '+km.c.label+'</span>'+
-      (km.c.bestSan&&km.c.cpLoss>30?' <span class="muted">best: '+km.c.bestSan+'</span>':'')+'</div>'; });
+    keyMoments.forEach((km,idx)=>{ const why=ChessTraining.explainMove(Chess,km.fen,{san:km.san,uci:h[km.ply].uci},km.c);
+      html+='<div class="keyMoment" data-km="'+idx+'"><span style="color:'+km.c.color+'">'+km.c.icon+' '+(Math.floor(km.ply/2)+1)+(km.ply%2?'… ':' ')+km.san+' — '+km.c.label+'</span>'+
+      (km.c.bestSan&&km.c.cpLoss>30?' <span class="muted">best: '+km.c.bestSan+'</span>':'')+
+      (why?'<div class="muted small">Why: '+why+'</div>':'')+'</div>'; });
   }
+  const tip=ChessTraining.coachTip(coachCtx({blunders:myBlunders}));
+  html+='<div class="coach"><b>'+tip.title+'</b><br>'+tip.text+'</div>';
   $('reviewOut').innerHTML=html;
   document.querySelectorAll('[data-km]').forEach(el=>el.onclick=()=>{
     const km=keyMoments[+el.dataset.km];
@@ -348,7 +362,7 @@ async function retryMove(uci){
   const fen=retryCtx.fen, best=retryCtx.bestUci;
   const mv=game.move(uci); if(!mv) return;
   lastMove=mv; render();
-  if(uci===best){ $('gameStatus').textContent='✅ Correct — '+mv.san+' was best.'; srsAdd('mistake:'+fen,'Retry mistake','mistake',fen,true); retryCtx=null; }
+  if(uci===best){ $('gameStatus').textContent='✅ Correct — '+mv.san+' was best.'; srsAdd('mistake:'+fen,'Retry mistake','mistake',fen,true); retryCtx=null; completePlan('mistakes'); }
   else { const c=await classifyMove(0,fen,mv);
     $('gameStatus').textContent=(c.cpLoss<=30?'✅ Good enough ('+c.label+'). Best was '+retryCtx.bestSan+'.':'❌ '+c.label+'. Try again — hint: '+retryCtx.bestSan[0]+'…');
     if(c.cpLoss<=30) retryCtx=null; else { game.undo(); render(); }
@@ -372,7 +386,7 @@ function selectOpening(op){
   selectedOpening=op;
   $('openingDetail').classList.remove('hidden');
   $('opTitle').textContent=op.eco+' · '+op.name;
-  $('opIdeas').textContent=op.ideas;
+  $('opIdeas').textContent=op.ideas+' '+ChessTraining.familyGuide(op.family);
   $('opMoves').textContent=op.pgn;
   renderOpeningList();
 }
@@ -408,13 +422,13 @@ async function quizMove(uci){
   const op=openingCtx.op, expected=op.moves[openingCtx.ply];
   const probe=new Chess(game.fen()); const mv=probe.move(uci);
   if(mv && mv.san.replace(/[+#]$/,'')===expected.replace(/[+#]$/,'')){
-    lastMove=game.move(uci); openingCtx.ply++; stats.quizRight++;
+    lastMove=game.move(uci); openingCtx.ply++; stats.quizRight++; ChessTraining.recordWeak(weak,{theme:null,openingFamily:op.family,bad:false});
     $('opStatus').textContent='✅ '+mv.san+' — correct book move ('+openingCtx.ply+'/'+op.moves.length+').';
     render();
     if(openingCtx.ply>=op.moves.length) quizDone(true);
     else setTimeout(quizOpponent,450);
   } else {
-    stats.quizWrong++;
+    stats.quizWrong++; ChessTraining.recordWeak(weak,{openingFamily:op.family,bad:true});
     $('opStatus').textContent='❌ Not the book move. The line plays '+expected+'. '+(op.ideas||'');
     srsAdd('opening:'+op.name,'Opening quiz: '+op.name,'opening',op.name,false);
     renderDrills();
@@ -424,6 +438,7 @@ async function quizMove(uci){
 function quizDone(ok){
   $('opStatus').textContent='🎉 Line complete — '+openingCtx.op.name+' mastered this round. It will return as a spaced drill.';
   srsAdd('opening:'+openingCtx.op.name,'Opening quiz: '+openingCtx.op.name,'opening',openingCtx.op.name,true);
+  completePlan('opening');
   renderDrills();
 }
 function renderRepertoire(){
@@ -466,7 +481,7 @@ async function puzzleMove(uci){
     lastMove=game.move(uci); puzzleCtx.step++; render();
     if(puzzleCtx.step>=pz.solution.length){
       $('puzzleStatus').textContent='🎉 Solved! '+pz.theme+'.';
-      stats.puzzlesSolved++; stats.puzzleRating+=10; saveAll(); renderStats(); puzzleCtx=null;
+      stats.puzzlesSolved++; stats.puzzleRating+=10; puzzleSolvedHook(pz); saveAll(); renderStats(); puzzleCtx=null;
     } else {
       $('puzzleStatus').textContent='✅ Correct — opponent replies…';
       setTimeout(()=>{ lastMove=game.move(pz.solution[puzzleCtx.step++]); render();
@@ -476,9 +491,9 @@ async function puzzleMove(uci){
     // accept any move the engine rates as winning/mating equally
     const fenBefore=game.fen();
     const mv=game.move(uci); if(!mv) return;
-    if(game.isCheckmate()){ lastMove=mv; render(); $('puzzleStatus').textContent='🎉 Checkmate — solved!'; stats.puzzlesSolved++; saveAll(); puzzleCtx=null; return; }
+    if(game.isCheckmate()){ lastMove=mv; render(); $('puzzleStatus').textContent='🎉 Checkmate — solved!'; stats.puzzlesSolved++; puzzleSolvedHook(pz); saveAll(); puzzleCtx=null; return; }
     game.undo();
-    stats.puzzleRating=Math.max(400,stats.puzzleRating-8); saveAll();
+    stats.puzzleRating=Math.max(400,stats.puzzleRating-8); puzzleStreak=0; ChessTraining.recordWeak(weak,{theme:ChessTraining.themeKey(pz.theme),bad:true}); saveAll(); renderPuzzleStreak();
     $('puzzleStatus').textContent='❌ Not it. Hint: '+pz.hint;
     render();
   }
@@ -506,13 +521,175 @@ function renderStats(){
   });
 }
 
+
+/* ---------- daily training / coach / endgames ---------- */
+function completePlan(id){ daily=ChessTraining.completePlanItem(daily,id); saveAll(); renderToday(); }
+function coachCtx(lastReview){
+  const now=Date.now();
+  const due=Object.values(srs).filter(v=>v.due<=now);
+  return { weak, stats, mistakesDue:due.filter(v=>v.kind==='mistake').length,
+           drillsDue:due.length, repertoireCount:repertoire.length, lastReview };
+}
+function weaknessHtml(){
+  const items=ChessTraining.weaknessSummary(weak,stats);
+  const phaseRows=ChessTraining.PHASES_FOR_UI ? '' : ['opening','middlegame','endgame'].map(ph=>{
+    const v=(weak.phase||{})[ph]||{bad:0,total:0};
+    const pct=v.total?Math.round(v.bad/v.total*100):0;
+    return '<div>'+ph[0].toUpperCase()+ph.slice(1)+' — '+v.bad+' serious errors / '+v.total+' tracked moves'+(v.total?' ('+pct+'%)':'')+
+      '<div class="weakBar"><div style="width:'+Math.min(100,pct*2)+'%"></div></div></div>';
+  }).join('');
+  return phaseRows+(items.length?items.map(i=>'<div class="keyMoment" data-weak="'+i.drill+'" data-theme="'+(i.theme||'')+'">⚠ <b>'+i.label+'</b> — '+i.detail+'</div>').join('')
+    :'<p class="muted">No clear weakness yet — keep playing, reviewing and drilling; patterns need data.</p>');
+}
+function renderWeakness(){
+  const html=weaknessHtml();
+  if($('weaknessOut')) $('weaknessOut').innerHTML=html;
+  if($('weaknessOut2')) $('weaknessOut2').innerHTML=html;
+  document.querySelectorAll('[data-weak]').forEach(el=>el.onclick=()=>planAction(el.dataset.weak,el.dataset.theme));
+}
+function renderToday(){
+  if(!$('dailyPlan')) return;
+  daily=ChessTraining.rollDaily(daily);
+  const tip=ChessTraining.coachTip(coachCtx());
+  const coachHtml='<b>'+tip.title+'</b><br>'+tip.text;
+  $('coachTip').innerHTML=coachHtml;
+  if($('coachTip2')) $('coachTip2').innerHTML=coachHtml;
+  $('goalSel').value=String(daily.goal||20);
+  const items=ChessTraining.planFor(daily.goal);
+  const counts=daily.counts||{};
+  $('dailyPlan').innerHTML=items.map(i=>{
+    const done=daily.done&&daily.done[i.id];
+    const extra=i.id==='puzzles'&&counts.puzzles?' ('+Math.min(5,counts.puzzles)+'/5)':'';
+    return '<div class="planItem'+(done?' done':'')+'" data-plan="'+i.id+'"><span class="box">'+(done?'✅':'⬜')+'</span>'+
+      '<span>'+i.icon+' <b>'+i.label+extra+'</b><br><span class="muted small">'+planDetail(i)+'</span></span>'+
+      '<span class="mins">~'+i.minutes+' min</span></div>';
+  }).join('');
+  document.querySelectorAll('[data-plan]').forEach(el=>el.onclick=()=>planAction(el.dataset.plan));
+  const pr=ChessTraining.planProgress(daily);
+  $('planProgress').textContent=pr.complete?'🎉 Plan complete — '+pr.minutes+' min trained. See you tomorrow!':
+    pr.done+'/'+pr.total+' done · '+pr.minutes+' min trained';
+  $('streakOut').textContent='🔥 '+(daily.streak||0)+'-day streak';
+  const cur=ChessTraining.curriculumFor(stats.estRating);
+  $('curriculumOut').innerHTML='<b>'+cur.band+'</b> (you ~'+stats.estRating+')<ul style="margin:4px 0;padding-left:18px">'+
+    cur.topics.map(t=>'<li>'+t+'</li>').join('')+'</ul>';
+  renderWeakness();
+}
+function planDetail(item){
+  const w=ChessTraining.weaknessSummary(weak,stats);
+  if(item.id==='puzzles'){ const t=w.find(x=>x.theme); return t?'Target your weak theme: '+t.theme+' — 5 puzzles, full calculation first':item.detail; }
+  if(item.id==='opening'){ const o=w.find(x=>x.family); return o?'Quiz a '+o.family+' line — your weakest family':item.detail; }
+  if(item.id==='game'){ const lvl=ChessTraining.recommendedLevel(stats.estRating,ChessEngine.LEVELS);
+    const L=ChessEngine.LEVELS[lvl-1]; return 'Play level '+lvl+' ('+L.name+' ~'+L.elo+'), then review every mistake'; }
+  if(item.id==='endgame'){ const wp=ChessTraining.worstPhase(weak);
+    return wp&&wp.phase==='endgame'?'Your endgame error rate is highest — this one matters most today':item.detail; }
+  return item.detail;
+}
+function planAction(id,theme){
+  if(id==='puzzles'){ switchTab('puzzles');
+    const t=theme||(ChessTraining.weaknessSummary(weak,stats).find(x=>x.theme)||{}).theme;
+    if(t) $('pzTheme').value=t;
+    $('pzRandom').click(); }
+  else if(id==='opening'){ switchTab('openings'); renderDrills();
+    const due=Object.values(srs).find(v=>v.kind==='opening'&&v.due<=Date.now());
+    const name=due?due.ref:(repertoire[0]||null);
+    const op=name?OPENINGS_DATA.find(o=>o.name===name):OPENINGS_DATA.find(o=>o.family==='Italian Game')||OPENINGS_DATA[0];
+    if(op){ selectOpening(op); startQuiz(op,'w'); } }
+  else if(id==='mistakes'){ switchTab('progress'); renderStats(); }
+  else if(id==='endgame'){ switchTab('endgames');
+    const idx=new Date().getDate()%ChessTraining.ENDGAMES.length;
+    startEndgame(ChessTraining.ENDGAMES[idx]); }
+  else if(id==='game'){ switchTab('play');
+    level=ChessTraining.recommendedLevel(stats.estRating,ChessEngine.LEVELS);
+    $('levelSel').value=String(level); store.set('level',level); newGame(); }
+}
+function puzzleSolvedHook(pz){
+  puzzleStreak++;
+  ChessTraining.recordWeak(weak,{theme:ChessTraining.themeKey(pz.theme),bad:false});
+  daily=ChessTraining.rollDaily(daily); daily.counts=daily.counts||{};
+  daily.counts.puzzles=(daily.counts.puzzles||0)+1;
+  if(daily.counts.puzzles>=5) daily=ChessTraining.completePlanItem(daily,'puzzles');
+  saveAll(); renderPuzzleStreak(); renderToday();
+}
+function renderPuzzleStreak(){ if($('pzStreak')) $('pzStreak').textContent=puzzleStreak?'🔥 '+puzzleStreak+' in a row':''; }
+
+/* endgames */
+function renderEndgames(){
+  if(!$('egList')) return;
+  $('egList').innerHTML=ChessTraining.ENDGAMES.map(eg=>
+    '<div class="egItem'+(endgameCtx&&endgameCtx.eg.id===eg.id?' sel':'')+'" data-eg="'+eg.id+'">'+
+    '<b>'+eg.name+'</b> <span class="muted">~'+eg.rating+' · goal: '+eg.goal+'</span></div>').join('');
+  document.querySelectorAll('[data-eg]').forEach(el=>el.onclick=()=>
+    startEndgame(ChessTraining.ENDGAMES.find(e=>e.id===el.dataset.eg)));
+}
+function startEndgame(eg){
+  mode='endgame'; analysisMode=false;
+  game=new Chess(eg.fen); classifications={}; viewPly=null; lastMove=null; selected=null; legalCache=[];
+  const player=eg.player||game.turn();
+  endgameCtx={eg,player,plies:0};
+  orientation=player;
+  $('egStatus').textContent=eg.name+' — you are '+(player==='w'?'White':'Black')+', goal: '+eg.goal+'.';
+  $('egLesson').textContent='💡 '+eg.lesson;
+  render(); renderEndgames(); showEvalFor(game.fen());
+  if(game.turn()!==player) endgameAi();
+}
+function endgameDone(success,msg){
+  $('egStatus').textContent=msg;
+  ChessTraining.recordWeak(weak,{phase:'endgame',bad:!success});
+  if(success) completePlan('endgame');
+  saveAll(); endgameCtx=null; renderEndgames();
+}
+async function endgameMove(uci){
+  const mv=game.move(uci); if(!mv) return;
+  lastMove=mv; endgameCtx.plies++; render();
+  if(endgameCheck(mv)) return;
+  await endgameAi();
+}
+async function endgameAi(){
+  if(!endgameCtx||game.isGameOver()) return;
+  thinking=true;
+  const r=await engineSearch(game.fen(),{skill:7});
+  thinking=false;
+  if(!r.bestmove||!endgameCtx) return;
+  const mv=game.move(r.bestmove); lastMove=mv; endgameCtx.plies++; render(); showEvalFor(game.fen());
+  endgameCheck(mv);
+}
+function endgameCheck(mv){
+  const eg=endgameCtx.eg, player=endgameCtx.player;
+  const playerMoved=mv.color===player;
+  if(game.isCheckmate()){
+    endgameDone(playerMoved, playerMoved?'🎉 Checkmate — '+eg.name+' mastered.':'Checkmated — retry and use the lesson: '+eg.lesson);
+    return true;
+  }
+  if(game.isDraw()||game.isStalemate()){
+    endgameDone(eg.goal==='draw', eg.goal==='draw'?'🎉 Draw held — '+eg.name+' mastered.':'Draw — the win slipped. Retry: '+eg.lesson);
+    return true;
+  }
+  if(eg.goal==='win'&&playerMoved&&(mv.promotion==='q'||materialDiff(game)*(player==='w'?1:-1)>=800)){
+    endgameDone(true,'🎉 Won — decisive material/promotion. '+eg.name+' mastered.');
+    return true;
+  }
+  if(eg.goal==='draw'&&endgameCtx.plies>=40){
+    endgameDone(true,'🎉 Held for 40 moves — draw secured. '+eg.name+' mastered.');
+    return true;
+  }
+  if(endgameCtx.plies>=80){
+    endgameDone(false,'Move limit reached — retry with the lesson in mind: '+eg.lesson);
+    return true;
+  }
+  $('egStatus').textContent=eg.name+' — '+(game.turn()===player?'your move':'engine thinking…')+' (goal: '+eg.goal+', move '+Math.ceil(endgameCtx.plies/2)+')';
+  return false;
+}
+
 /* ---------- wiring ---------- */
 function switchTab(name){
+  document.body.dataset.tab=name;
   document.querySelectorAll('#tabs button').forEach(b=>b.classList.toggle('active',b.dataset.tab===name));
-  ['play','openings','puzzles','progress'].forEach(t=>$('page-'+t).classList.toggle('hidden',t!==name));
+  ['today','play','openings','puzzles','endgames','progress'].forEach(t=>$('page-'+t).classList.toggle('hidden',t!==name));
   // eval bar belongs to play/opening analysis; don't show a stale game eval in puzzles/progress
-  $('evalBar').style.visibility=(name==='puzzles'||name==='progress')?'hidden':'visible';
+  $('evalBar').style.visibility=(name==='today'||name==='puzzles'||name==='progress')?'hidden':'visible';
   if(name==='progress') renderStats();
+  if(name==='today') renderToday();
+  if(name==='endgames') renderEndgames();
   if(name==='openings'){ renderRepertoire(); renderDrills(); }
 }
 document.querySelectorAll('#tabs button').forEach(b=>b.onclick=()=>switchTab(b.dataset.tab));
@@ -561,16 +738,19 @@ $('opPrev').onclick=()=>learnStep(-1);
 $('opNext').onclick=()=>learnStep(1);
 $('opExit').onclick=()=>{ mode='play'; openingCtx=null; newGame(); };
 $('pzDaily').onclick=()=>{ const d=new Date(); const idx=(d.getFullYear()*372+d.getMonth()*31+d.getDate())%PUZZLES_DATA.length; startPuzzle(PUZZLES_DATA[idx]); };
-$('pzRandom').onclick=()=>startPuzzle(PUZZLES_DATA[Math.floor(Math.random()*PUZZLES_DATA.length)]);
+ChessTraining.puzzleThemes(PUZZLES_DATA).forEach(t=>{ const o=document.createElement('option'); o.value=t.theme; o.textContent=t.theme+' ('+t.count+')'; $('pzTheme').appendChild(o); });
+$('pzRandom').onclick=()=>{ const th=$('pzTheme').value;
+  const pool=th?PUZZLES_DATA.filter(pz=>ChessTraining.themeKey(pz.theme)===th):PUZZLES_DATA;
+  startPuzzle(pool[Math.floor(Math.random()*pool.length)]); };
 $('pzHint').onclick=()=>{ if(puzzleCtx) $('puzzleStatus').textContent='💡 '+puzzleCtx.pz.hint; };
 $('pzSolution').onclick=()=>{ if(puzzleCtx) $('puzzleStatus').textContent='Solution: '+puzzleCtx.pz.solution.join(' '); };
 $('btnExportData').onclick=()=>{
-  const blob=new Blob([JSON.stringify({stats,mistakes,repertoire,srs},null,2)],{type:'application/json'});
+  const blob=new Blob([JSON.stringify({stats,mistakes,repertoire,srs,weak,daily},null,2)],{type:'application/json'});
   const a=document.createElement('a'); a.href=URL.createObjectURL(blob); a.download='chess-trainer-data.json'; a.click();
 };
 $('btnResetData').onclick=()=>{ if(confirm('Reset all progress, mistakes, repertoire and drills?')){
   stats={games:0,wins:0,draws:0,losses:0,cls:{},quizRight:0,quizWrong:0,puzzlesSolved:0,puzzleRating:1000,estRating:900,reviews:0};
-  mistakes=[]; repertoire=[]; srs={}; saveAll(); renderStats(); renderRepertoire(); renderDrills(); } };
+  mistakes=[]; repertoire=[]; srs={}; weak=ChessTraining.emptyWeak(); daily=ChessTraining.rollDaily(null); saveAll(); renderStats(); renderRepertoire(); renderDrills(); renderToday(); } };
 document.addEventListener('keydown',e=>{
   if(e.key==='ArrowLeft') $('btnBack').click();
   if(e.key==='ArrowRight') $('btnFwd').click();
@@ -579,7 +759,12 @@ document.addEventListener('keydown',e=>{
 if('serviceWorker' in navigator && location.protocol.startsWith('http'))
   navigator.serviceWorker.register('sw.js').catch(()=>{});
 
+$('goalSel').onchange=()=>{ daily.goal=+$('goalSel').value; saveAll(); renderToday(); };
+$('egHint').onclick=async()=>{ const r=await analyze(game.fen()); const l=r.lines&&r.lines[0];
+  if(l){ hintSq=[l.uci.slice(0,2),l.uci.slice(2,4)]; render(); $('egStatus').textContent='💡 Hint: '+l.san; } };
+$('egRetry').onclick=()=>{ if(endgameCtx) startEndgame(endgameCtx.eg); };
+
 /* init */
-renderOpeningList(); renderRepertoire(); renderDrills(); renderStats();
-newGame();
+renderOpeningList(); renderRepertoire(); renderDrills(); renderStats(); renderToday(); renderEndgames();
+newGame(); switchTab('today');
 })();
