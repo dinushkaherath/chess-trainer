@@ -153,7 +153,7 @@ function render(){
     d.addEventListener('click',()=>onSquare(sq));
     el.appendChild(d);
   }
-  renderBars(g); renderMoves();
+  renderBars(g); renderMoves(); syncLearnBar();
 }
 function materialDiff(g){ let s=0; g.board().flat().forEach(c=>{ if(c) s+= (c.color==='w'?1:-1)*(VAL[c.type]||0); }); return s; }
 function renderBars(g){
@@ -463,11 +463,14 @@ function checkpointText(lesson,ply){
   for(const [p,t] of lesson.checkpoints) if(ply>=p) txt=t;
   return txt;
 }
+function setOpStatus(t){ $('opStatus').textContent=t; const ls=$('learnStatus'); if(ls) ls.textContent=t; }
+function syncLearnBar(){ const bar=$('learnBar'); if(bar) bar.classList.toggle('hidden',!(mode==='learn'||mode==='quiz')); }
+function scrollBoardIntoView(){ const b=$('boardWrap'); if(b&&b.scrollIntoView) b.scrollIntoView({block:'start'}); }
 function startLearn(op,courseRef){
   mode='learn'; openingCtx={op,ply:0,quizColor:null,course:courseRef||null,mistakes:0};
   game=new Chess(); classifications={}; viewPly=null; orientation=op.color||'w'; lastMove=null;
-  render();
-  $('opStatus').textContent='Learn: '+op.name+'. '+(courseRef?checkpointText(courseRef.lesson,0):'Ideas: '+op.ideas)+' Use Step ▶.';
+  render(); scrollBoardIntoView();
+  setOpStatus('Learn: '+op.name+'. '+(courseRef?checkpointText(courseRef.lesson,0):'Ideas: '+op.ideas)+' Use Step ▶.');
   if(courseRef){ courseProgress=ChessCourses.markLearned(courseProgress,courseRef.lesson.id); saveAll(); renderCourses(); }
 }
 function learnStep(dir){
@@ -478,18 +481,18 @@ function learnStep(dir){
   for(let i=0;i<openingCtx.ply;i++) lastMove=game.move(op.moves[i]);
   render(); showEvalFor(game.fen());
   const cp=openingCtx.course?checkpointText(openingCtx.course.lesson,openingCtx.ply):'';
-  $('opStatus').textContent='Move '+openingCtx.ply+'/'+op.moves.length+
+  setOpStatus('Move '+openingCtx.ply+'/'+op.moves.length+
     (openingCtx.ply<op.moves.length?' — next: '+op.moves[openingCtx.ply]:' — line complete. Now quiz it!')+
-    (cp?' '+cp:'');
+    (cp?' '+cp:''));
   if(openingCtx.course&&openingCtx.ply>=op.moves.length){
     courseProgress=ChessCourses.markLearned(courseProgress,openingCtx.course.lesson.id); saveAll(); }
 }
 function startQuiz(op,color,courseRef){
   mode='quiz'; openingCtx={op,ply:0,quizColor:color,course:courseRef||null,mistakes:0};
   game=new Chess(); classifications={}; viewPly=null; orientation=color; lastMove=null;
-  render();
-  $('opStatus').textContent='Quiz as '+(color==='w'?'White':'Black')+': play the book moves of '+op.name+'.'+
-    (courseRef?' Pass with at most 2 wrong moves to unlock the next lesson. Goal: '+courseRef.lesson.goal:'');
+  render(); scrollBoardIntoView();
+  setOpStatus('Quiz as '+(color==='w'?'White':'Black')+': play the book moves of '+op.name+'.'+
+    (courseRef?' Pass with at most 2 wrong moves to unlock the next lesson. Goal: '+courseRef.lesson.goal:''));
   if(game.turn()!==color) setTimeout(quizOpponent,400);
 }
 function quizOpponent(){
@@ -503,7 +506,7 @@ async function quizMove(uci){
   const probe=new Chess(game.fen()); const mv=probe.move(uci);
   if(mv && mv.san.replace(/[+#]$/,'')===expected.replace(/[+#]$/,'')){
     lastMove=game.move(uci); openingCtx.ply++; stats.quizRight++; ChessTraining.recordWeak(weak,{theme:null,openingFamily:op.family,bad:false});
-    $('opStatus').textContent='✅ '+mv.san+' — correct book move ('+openingCtx.ply+'/'+op.moves.length+').';
+    setOpStatus('✅ '+mv.san+' — correct book move ('+openingCtx.ply+'/'+op.moves.length+').');
     render();
     if(openingCtx.ply>=op.moves.length) quizDone(true);
     else setTimeout(quizOpponent,450);
@@ -511,7 +514,7 @@ async function quizMove(uci){
     stats.quizWrong++; openingCtx.mistakes=(openingCtx.mistakes||0)+1;
     ChessTraining.recordWeak(weak,{openingFamily:op.family,bad:true});
     const cp=openingCtx.course?checkpointText(openingCtx.course.lesson,openingCtx.ply):'';
-    $('opStatus').textContent='❌ Not the book move ('+openingCtx.mistakes+' wrong). The line plays '+expected+'. '+(cp||op.ideas||'');
+    setOpStatus('❌ Not the book move ('+openingCtx.mistakes+' wrong). The line plays '+expected+'. '+(cp||op.ideas||''));
     if(!openingCtx.course) srsAdd('opening:'+op.name,'Opening quiz: '+op.name,'opening',op.name,false);
     renderDrills();
   }
@@ -525,16 +528,16 @@ function quizDone(ok){
     srsAdd('course:'+ctx.course.lesson.id,'Course review: '+ctx.course.unit.title+' — '+ctx.course.lesson.title,'course',ctx.course.lesson.id,res.passed);
     if(res.passed){
       const nxt=ChessCourses.nextLesson(courseProgress,ctx.course.course);
-      $('opStatus').textContent='🎉 Passed ('+(ctx.mistakes||0)+' wrong) — '+ctx.course.lesson.title+' mastered. Review in '+res.state.intervalDays+' day(s).'+
-        (nxt&&!nxt.review?' Next lesson unlocked: '+nxt.lesson.title+'.':' Course path complete or review due next.');
+      setOpStatus('🎉 Passed ('+(ctx.mistakes||0)+' wrong) — '+ctx.course.lesson.title+' mastered. Review in '+res.state.intervalDays+' day(s).'+
+        (nxt&&!nxt.review?' Next lesson unlocked: '+nxt.lesson.title+'.':' Course path complete or review due next.'));
       completePlan('opening');
     } else {
-      $('opStatus').textContent='Line complete but '+(ctx.mistakes||0)+' wrong moves — quiz gate not passed (max 2). Learn it again and retry; next lesson stays locked.';
+      setOpStatus('Line complete but '+(ctx.mistakes||0)+' wrong moves — quiz gate not passed (max 2). Learn it again and retry; next lesson stays locked.');
     }
     saveAll(); renderCourses(); renderDrills(); renderToday();
     return;
   }
-  $('opStatus').textContent='🎉 Line complete — '+openingCtx.op.name+' mastered this round. It will return as a spaced drill.';
+  setOpStatus('🎉 Line complete — '+openingCtx.op.name+' mastered this round. It will return as a spaced drill.');
   srsAdd('opening:'+openingCtx.op.name,'Opening quiz: '+openingCtx.op.name,'opening',openingCtx.op.name,true);
   completePlan('opening');
   renderDrills();
@@ -587,7 +590,6 @@ function startCourseLesson(hit,how){
   renderCourses();
   if(how==='quiz') startQuiz(op,hit.lesson.color,hit);
   else startLearn(op,hit);
-  const d=$('openingDetail'); if(d&&d.scrollIntoView) d.scrollIntoView({block:'nearest'});
 }
 function adoptCourse(course){
   courseProgress.adoptedCourseId=course.id;
@@ -603,7 +605,9 @@ function renderCourses(){
   $('courseRecommend').innerHTML='<b>Recommended for you: '+esc(rec.course.title)+' ('+esc(rec.course.band)+')</b><br>'+
     esc(rec.reason)+(next?'<br>Next lesson: <b>'+esc(next.unit.title)+' — '+esc(next.lesson.title)+'</b>'+(next.review?' (review due)':''):'<br>Course complete — review lessons stay available.')+
     '<div class="row wrap"><button id="courseRecGo" class="primary">▶ '+(next?(next.review?'Review lesson':'Start next lesson'):'Open course')+'</button>'+
-    '<button id="courseRecAdopt">⭐ Adopt as my repertoire</button></div>';
+    (courseProgress.adoptedCourseId===rec.course.id
+      ? '<button id="courseRecAdopt" disabled>⭐ Adopted ✓</button>'
+      : '<button id="courseRecAdopt">⭐ Adopt as my repertoire</button>')+'</div>';
   const go=$('courseRecGo'), ad=$('courseRecAdopt');
   if(go) go.onclick=()=>{ selectedCourseId=rec.course.id; renderCourses();
     if(next) startCourseLesson(next,next.review?'quiz':'learn'); };
@@ -621,7 +625,8 @@ function renderCourses(){
       '<span class="muted small">'+pr.mastered+'/'+pr.total+' mastered ('+pr.pct+'%)</span></div>'+
       '<div class="progressBar"><div style="width:'+pr.pct+'%"></div></div>'+
       '<div class="row wrap"><button data-course-view="'+course.id+'">'+(selectedCourseId===course.id?'Viewing':'View course')+'</button>'+
-      '<button data-course-adopt="'+course.id+'">⭐ Adopt repertoire</button></div></div>';
+      (isAdopted?'<button data-course-adopt="'+course.id+'" disabled>⭐ Adopted ✓</button>'
+                :'<button data-course-adopt="'+course.id+'">⭐ Adopt repertoire</button>')+'</div></div>';
   }).join('');
   document.querySelectorAll('[data-course-view]').forEach(el=>el.onclick=()=>{
     selectedCourseId=el.dataset.courseView; renderCourses(); });
@@ -989,7 +994,10 @@ $('opQuizB').onclick=()=>selectedOpening&&startQuiz(selectedOpening,'b',openingC
 $('opSave').onclick=()=>{ if(selectedOpening&&!repertoire.includes(selectedOpening.name)){ repertoire.push(selectedOpening.name); saveAll(); renderRepertoire(); } };
 $('opPrev').onclick=()=>learnStep(-1);
 $('opNext').onclick=()=>learnStep(1);
-$('opExit').onclick=()=>{ mode='play'; openingCtx=null; newGame(); };
+$('opExit').onclick=()=>{ mode='play'; openingCtx=null; newGame(); syncLearnBar(); };
+$('learnPrev').onclick=()=>learnStep(-1);
+$('learnNext').onclick=()=>learnStep(1);
+$('learnExit').onclick=()=>$('opExit').click();
 function populatePuzzleThemes(){
   const sel=$('pzTheme'), cur=sel.value;
   sel.innerHTML='<option value="">All themes</option>';

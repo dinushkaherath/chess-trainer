@@ -63,8 +63,20 @@ check('second lesson quiz locked by gate', await evalJs("document.querySelector(
 await evalJs("document.querySelector('[data-course-adopt=beginner]').click()");
 check('adopt course fills repertoire + persists', await evalJs(
   "(()=>{const c=JSON.parse(localStorage.getItem('ct:courses')||'{}');const r=JSON.parse(localStorage.getItem('ct:repertoire')||'[]');return c.adoptedCourseId==='beginner'&&r.length>=4;})()"));
+check('adopt button reads Adopted + disabled after adopt', await evalJs(
+  "(()=>{const b=document.querySelector('[data-course-adopt=beginner]');return b.disabled&&/Adopted/.test(b.textContent);})()"));
+check('other course adopt still enabled', await evalJs(
+  "(()=>{const b=document.querySelector('[data-course-adopt=improving]');return b&&!b.disabled&&/Adopt repertoire/.test(b.textContent);})()"));
 await evalJs("document.querySelector('[data-lesson-learn=beg-london-main]').click()");
-await evalJs("for(let i=0;i<5;i++) document.getElementById('opNext').click()");
+await sleep(700); // smooth scroll board into view
+check('learn bar visible under board with step controls', await evalJs(
+  "!document.getElementById('learnBar').classList.contains('hidden')&&!!document.getElementById('learnNext')"));
+check('board scrolled into view on learn start', await evalJs(
+  "(()=>{const r=document.getElementById('board').getBoundingClientRect();return r.top>=-80&&r.top<window.innerHeight&&r.bottom>0;})()"),
+  await evalJs("(()=>{const r=document.getElementById('board').getBoundingClientRect();return 'top='+Math.round(r.top)+' vh='+window.innerHeight;})()"));
+check('learn status mirrors under board', await evalJs(
+  "document.getElementById('learnStatus').textContent===document.getElementById('opStatus').textContent&&/Learn:/.test(document.getElementById('learnStatus').textContent)"));
+await evalJs("for(let i=0;i<5;i++) document.getElementById('learnNext').click()");
 const learnStatus=await evalJs("document.getElementById('opStatus').textContent");
 check('course learn step shows checkpoint explanation', /Move 5\//.test(learnStatus||'') && /Bf4 first/.test(learnStatus||''), learnStatus);
 await evalJs("document.querySelector('[data-lesson-quiz=beg-london-main]').click()");
@@ -207,6 +219,17 @@ await squareCheck('mobile themed');
 await setAppearance('classic','outline');
 await evalJs("document.querySelector('[data-tab=openings]').click(); document.getElementById('courseCards').scrollIntoView()");
 await sleep(400);
+await evalJs("window.scrollTo(0,document.body.scrollHeight)");
+await sleep(300);
+await evalJs("document.querySelector('[data-lesson-learn=beg-london-main]').click()");
+await sleep(900);
+check('mobile learn: board+step bar in viewport from scrolled-down list', await evalJs(
+  "(()=>{const b=document.getElementById('board').getBoundingClientRect(),l=document.getElementById('learnBar').getBoundingClientRect();return b.top>=-80&&b.bottom<=window.innerHeight+80&&l.top<window.innerHeight&&l.bottom>0&&!document.getElementById('learnBar').classList.contains('hidden');})()"),
+  await evalJs("(()=>{const b=document.getElementById('board').getBoundingClientRect(),l=document.getElementById('learnBar').getBoundingClientRect();return 'board '+Math.round(b.top)+'-'+Math.round(b.bottom)+' bar '+Math.round(l.top)+'-'+Math.round(l.bottom)+' vh='+window.innerHeight;})()"));
+await evalJs("document.getElementById('learnNext').click()");
+check('mobile learn step via sticky bar', /Move 1\//.test(await evalJs("document.getElementById('learnStatus').textContent")||''));
+shot=await send('Page.captureScreenshot',{format:'png'});
+writeFileSync(join(root,'screenshots/learn-mobile.png'),Buffer.from(shot.result.data,'base64'));
 check('mobile courses no horizontal overflow', await evalJs("document.documentElement.scrollWidth<=window.innerWidth+1"),
   await evalJs("document.documentElement.scrollWidth+'/'+window.innerWidth"));
 shot=await send('Page.captureScreenshot',{format:'png'});
