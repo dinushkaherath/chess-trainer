@@ -1,0 +1,142 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Chess Trainer — openings, engine games, move ranks</title>
+<meta name="description" content="Open-source chess trainer: learn openings, play a local engine at your level, get every move ranked Brilliant to Blunder. Works offline.">
+<link rel="stylesheet" href="css/style.css">
+<link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><text y='.9em' font-size='90'>♞</text></svg>">
+</head>
+<body>
+<header>
+  <h1>♞ Chess Trainer</h1>
+  <nav id="tabs" role="tablist">
+    <button data-tab="play" class="active">Play</button>
+    <button data-tab="openings">Openings</button>
+    <button data-tab="puzzles">Puzzles</button>
+    <button data-tab="progress">Progress</button>
+  </nav>
+  <span id="engineStatus" class="muted">engine…</span>
+</header>
+<main>
+  <section id="boardWrap">
+    <div id="evalBar" title="Evaluation"><div id="evalFill"></div><span id="evalText">0.0</span></div>
+    <div id="boardCol">
+      <div id="topBar" class="playerBar"></div>
+      <div id="board" aria-label="Chess board"></div>
+      <div id="bottomBar" class="playerBar"></div>
+      <div id="boardControls">
+        <button id="btnFlip" title="Flip board">⇅ Flip</button>
+        <button id="btnBack" title="Previous move">◀</button>
+        <button id="btnFwd" title="Next move">▶</button>
+        <button id="btnHint">💡 Hint</button>
+        <button id="btnTakeback">↩ Takeback</button>
+      </div>
+    </div>
+  </section>
+
+  <aside id="panel">
+    <!-- PLAY -->
+    <div class="tabPage" id="page-play">
+      <div class="row wrap">
+        <label>Opponent
+          <select id="levelSel"></select>
+        </label>
+        <label>Play as
+          <select id="colorSel"><option value="w">White</option><option value="b">Black</option><option value="random">Random</option></select>
+        </label>
+        <button id="btnNew" class="primary">New game</button>
+        <button id="btnResign">Resign</button>
+      </div>
+      <p id="gameStatus" class="status">Your move.</p>
+      <p id="openingName" class="muted"></p>
+      <div id="lastClass"></div>
+      <h3>Moves</h3>
+      <ol id="moveList"></ol>
+      <h3>Engine lines</h3>
+      <div id="engineLines" class="muted">—</div>
+      <div class="row wrap">
+        <button id="btnReview" class="primary">📊 Review game</button>
+        <button id="btnAnalysis">🔬 Analysis: off</button>
+      </div>
+      <div id="reviewOut"></div>
+      <details>
+        <summary>PGN / FEN</summary>
+        <textarea id="pgnBox" rows="5" spellcheck="false" placeholder="PGN or FEN here"></textarea>
+        <div class="row wrap">
+          <button id="btnCopyPgn">Copy PGN</button>
+          <button id="btnLoadPgn">Load PGN/FEN</button>
+          <button id="btnCopyFen">Copy FEN</button>
+        </div>
+      </details>
+    </div>
+
+    <!-- OPENINGS -->
+    <div class="tabPage hidden" id="page-openings">
+      <div class="row wrap">
+        <input id="openingSearch" type="search" placeholder="Search openings… (Sicilian, London, B20)">
+        <select id="familySel"><option value="">All families</option></select>
+      </div>
+      <div id="openingList"></div>
+      <div id="openingDetail" class="hidden">
+        <h3 id="opTitle"></h3>
+        <p id="opIdeas" class="muted"></p>
+        <p id="opMoves" class="mono"></p>
+        <div class="row wrap">
+          <button id="opLearn" class="primary">▶ Learn line</button>
+          <button id="opQuizW">Quiz as White</button>
+          <button id="opQuizB">Quiz as Black</button>
+          <button id="opSave">⭐ Save to repertoire</button>
+        </div>
+        <div class="row wrap">
+          <button id="opPrev">◀ Step</button>
+          <button id="opNext">Step ▶</button>
+          <button id="opExit">Exit</button>
+        </div>
+        <p id="opStatus" class="status"></p>
+      </div>
+      <h3>⭐ My repertoire</h3>
+      <div id="repertoire" class="muted">Nothing saved yet.</div>
+      <h3>🔁 Drills due</h3>
+      <div id="drills" class="muted">No drills due. Quiz an opening or review a game to create drills.</div>
+    </div>
+
+    <!-- PUZZLES -->
+    <div class="tabPage hidden" id="page-puzzles">
+      <p class="status" id="puzzleStatus">Daily puzzle</p>
+      <div class="row wrap">
+        <button id="pzDaily" class="primary">📅 Daily puzzle</button>
+        <button id="pzRandom">Random</button>
+        <button id="pzHint">💡 Hint</button>
+        <button id="pzSolution">Show solution</button>
+      </div>
+      <p id="pzMeta" class="muted"></p>
+    </div>
+
+    <!-- PROGRESS -->
+    <div class="tabPage hidden" id="page-progress">
+      <div id="statsOut"></div>
+      <h3>📓 Mistake notebook</h3>
+      <div id="mistakes" class="muted">No mistakes recorded yet — play and review a game.</div>
+      <div class="row wrap">
+        <button id="btnExportData">Export my data (JSON)</button>
+        <button id="btnResetData">Reset progress</button>
+      </div>
+      <p class="muted small">Everything is stored only in your browser (localStorage). Engine runs locally — no account, no tracking, works offline after first load.</p>
+    </div>
+  </aside>
+</main>
+<div id="promo" class="hidden" role="dialog" aria-label="Choose promotion piece"></div>
+<footer class="muted small">
+  Open source (MIT app). Openings data: lichess chess-openings (CC0). Engine: original clean-room JS engine in this repo — no Stockfish/GPL code.
+  <a href="README.md">README</a> · <a href="LICENSE">License</a>
+</footer>
+<script src="js/chess.js"></script>
+<script src="js/engine.js"></script>
+<script src="js/classify.js"></script>
+<script src="js/openings-data.js"></script>
+<script src="js/puzzles-data.js"></script>
+<script src="js/app.js"></script>
+</body>
+</html>

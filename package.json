@@ -1,0 +1,12 @@
+{
+  "name": "chess-trainer",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Open-source chess trainer: openings, local engine games, move classification, puzzles, spaced-repetition drills.",
+  "license": "MIT",
+  "scripts": {
+    "test": "node --test tests/core.test.js tests/engine.test.js tests/app-data.test.js",
+    "test:browser": "node tests/browser-smoke.mjs",
+    "serve": "python3 -m http.server 8000"
+  }
+}
