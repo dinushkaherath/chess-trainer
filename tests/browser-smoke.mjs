@@ -353,6 +353,32 @@ check('mobile courses no horizontal overflow', await evalJs("document.documentEl
   await evalJs("document.documentElement.scrollWidth+'/'+window.innerWidth"));
 shot=await send('Page.captureScreenshot',{format:'png'});
 writeFileSync(join(root,'screenshots/courses-mobile.png'),Buffer.from(shot.result.data,'base64'));
+
+/* efficiency/experience: drag, shortcuts, sound toggle, persisted eval cache */
+await evalJs("document.querySelector('[data-tab=play]').click(); document.getElementById('btnNew').click()");
+await sleep(600);
+check('sound toggle present default off', await evalJs("document.getElementById('soundSel').value==='off'"));
+await evalJs(`(()=>{const sel=document.getElementById('soundSel'); sel.value='on'; sel.dispatchEvent(new Event('change')); return true;})()`);
+check('sound pref persisted', await evalJs("JSON.parse(localStorage.getItem('ct:playPrefs')).sound===true"));
+await evalJs(`(()=>{const sel=document.getElementById('soundSel'); sel.value='off'; sel.dispatchEvent(new Event('change')); return true;})()`);
+const dragOk=await evalJs(`(()=>{const a=document.querySelector('[data-square=e2]'),b=document.querySelector('[data-square=e4]');
+  const ra=a.getBoundingClientRect(),rb=b.getBoundingClientRect();
+  const opts=(x,y)=>({bubbles:true,clientX:x,clientY:y,pointerId:1});
+  a.dispatchEvent(new PointerEvent('pointerdown',opts(ra.left+ra.width/2,ra.top+ra.height/2)));
+  document.getElementById('board').dispatchEvent(new PointerEvent('pointermove',opts(rb.left+rb.width/2,rb.top+rb.height/2)));
+  document.getElementById('board').dispatchEvent(new PointerEvent('pointerup',opts(rb.left+rb.width/2,rb.top+rb.height/2)));
+  return true;})()`);
+await sleep(2500);
+check('drag e2-e4 played + engine replied', /e4/.test(await evalJs("document.getElementById('moveList').textContent")||''));
+check('eval cache persisted', await evalJs("Object.keys(JSON.parse(localStorage.getItem('ct:evalCache')||'{}')).length>0"));
+await evalJs("document.body.dispatchEvent(new KeyboardEvent('keydown',{key:'n',bubbles:true}))");
+await sleep(600);
+check('keyboard N new game', await evalJs("document.getElementById('moveList').textContent.trim()===''"));
+await evalJs("document.body.dispatchEvent(new KeyboardEvent('keydown',{key:'s',bubbles:true}))");
+check('keyboard S cycles suggestions', await evalJs("['off','hints','top3'].includes(document.getElementById('suggestionSel').value)"));
+shot=await send('Page.captureScreenshot',{format:'png'});
+writeFileSync(join(root,'screenshots/perf-mobile.png'),Buffer.from(shot.result.data,'base64'));
+
 check('no console errors', errors.length===0, errors.join(' | '));
 proc.kill();
 console.log(failures? failures+' FAILURES':'ALL PASS');

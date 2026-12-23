@@ -22,7 +22,7 @@ function saveAll(){ store.set('stats',stats); store.set('mistakes',mistakes.slic
    Default is hints-only so a normal game stays unassisted until you ask. */
 let playPrefs=(()=>{ const p=store.get('playPrefs',{})||{};
   return { suggestions:['off','hints','top3'].includes(p.suggestions)?p.suggestions:'hints',
-           botSpeed:p.botSpeed==='fast'?'fast':'normal' }; })();
+           botSpeed:p.botSpeed==='fast'?'fast':'normal', sound:p.sound===true }; })();
 function savePlayPrefs(){ store.set('playPrefs',playPrefs); }
 function srsAdd(key,label,kind,ref,good){
   const now=Date.now(), cur=srs[key]||{interval:0,ease:2.5};
@@ -105,14 +105,32 @@ try {
   worker.postMessage({id:0,type:'ping'});
   setTimeout(()=>{ if(!workerOk) $('engineStatus').textContent='engine ready (main thread)'; },1500);
 } catch(e){ $('engineStatus').textContent='engine ready (main thread)'; }
-function engineSearch(fen, options){
-  return new Promise(resolve=>{
-    if(workerOk && worker){
-      const id=++msgId; pending[id]=d=>resolve(d.type==='error'?{lines:[],bestmove:null}:d);
-      worker.postMessage({id,type:'search',fen,options});
-      setTimeout(()=>{ if(pending[id]){ delete pending[id]; resolve(ChessEngine.search(fen,options)); } }, (options.movetimeMs||2000)+8000);
-    } else setTimeout(()=>resolve(ChessEngine.search(fen,options)),10);
+/* One worker, prioritized queue: bot move (0) jumps ahead of queued
+   suggestions (1), classification/review (2) and prefetch (3), so a stale
+   analysis never delays the bot reply. Identical in-flight/queued searches
+   share one promise. Running search cannot be cancelled, bounded by movetime. */
+const engineQueue=[]; let engineBusy=false; const engineInflight=new Map();
+function engineSearch(fen, options, priority){
+  const key=fen+'|'+JSON.stringify(options||{});
+  if(engineInflight.has(key)) return engineInflight.get(key);
+  const promise=new Promise(resolve=>{
+    const job={fen,options:options||{},priority:priority==null?2:priority,resolve,key};
+    if(workerOk&&worker){ engineQueue.push(job); engineQueue.sort((a,b)=>a.priority-b.priority); pumpEngine(); }
+    else setTimeout(()=>resolve(ChessEngine.search(fen,job.options)),0);
   });
+  engineInflight.set(key,promise);
+  promise.then(()=>engineInflight.delete(key));
+  return promise;
+}
+function pumpEngine(){
+  if(engineBusy||!engineQueue.length||!workerOk||!worker) return;
+  const job=engineQueue.shift(); engineBusy=true;
+  const id=++msgId;
+  const done=r=>{ engineBusy=false; job.resolve(r); pumpEngine(); };
+  pending[id]=d=>done(d.type==='error'?{lines:[],bestmove:null}:d);
+  worker.postMessage({id,type:'search',fen:job.fen,options:job.options});
+  setTimeout(()=>{ if(pending[id]){ delete pending[id]; done(ChessEngine.search(job.fen,job.options)); } },
+    (job.options.movetimeMs||2000)+8000);
 }
 
 /* ---------- state ---------- */
@@ -122,7 +140,12 @@ let orientation='w', playerColor='w', level=3;
 let selected=null, legalCache=[], lastMove=null, hintSq=[];
 let viewPly=null;                // null = live position
 let classifications={};          // plyIndex -> classify result
-let evalCache={};                // fen -> search result (analysis depth)
+let evalCache=store.get('evalCache',{})||{}; // fen -> analysis result, persisted LRU
+let evalCacheSaveTimer=null;
+function persistEvalCache(){ if(evalCacheSaveTimer) return;
+  evalCacheSaveTimer=setTimeout(()=>{ evalCacheSaveTimer=null;
+    const keys=Object.keys(evalCache); if(keys.length>200) keys.slice(0,keys.length-200).forEach(k=>delete evalCache[k]);
+    store.set('evalCache',evalCache); },800); }
 let analysisMode=false, gameOver=false, thinking=false;
 let openingCtx=null;             // {op, ply, quizColor}
 let botCtx=null;                 // stay-in-book bot practice session
@@ -263,9 +286,11 @@ const GENERIC_OPENINGS=[
   [['c4'],'A10','English Opening'],[['Nf3'],'A04','Réti Opening'],
   [['g3'],'A00','Hungarian Opening'],[['b3'],'A01','Larsen\'s Opening'],[['f4'],'A02','Bird Opening']
 ];
+const openingNameCache=new Map(), bookPrefixCache=new Map();
 function openingForHistory(){
   const h=game.history().map(s=>s.replace(/[+#]$/,''));
   if(!h.length) return null;
+  const cacheKey=h.join(' '); if(openingNameCache.has(cacheKey)) return openingNameCache.get(cacheKey);
   let best=null;
   for(const op of OPENINGS_DATA){
     const m=op.moves.map(s=>s.replace(/[+#]$/,''));
@@ -277,16 +302,20 @@ function openingForHistory(){
       }
     }
   }
-  if(best) return best;
+  if(best){ openingNameCache.set(cacheKey,best); return best; }
   for(const [moves,eco,name] of GENERIC_OPENINGS)
-    if(moves.length<=h.length && moves.every((x,i)=>x===h[i])) return {eco,name,_n:moves.length};
-  return null;
+    if(moves.length<=h.length && moves.every((x,i)=>x===h[i])){ const g={eco,name,_n:moves.length}; openingNameCache.set(cacheKey,g); return g; }
+  openingNameCache.set(cacheKey,null); return null;
 }
 function isBookMove(plyIndex, san){
   const h=game.history().slice(0,plyIndex).map(s=>s.replace(/[+#]$/,''));
   const s=san.replace(/[+#]$/,'');
-  return OPENINGS_DATA.some(op=>{ const m=op.moves.map(x=>x.replace(/[+#]$/,''));
+  const key=h.join(' ')+'|'+s;
+  if(bookPrefixCache.has(key)) return bookPrefixCache.get(key);
+  const v=OPENINGS_DATA.some(op=>{ const m=op.moves.map(x=>x.replace(/[+#]$/,''));
     return m.length>plyIndex && m[plyIndex]===s && h.every((x,i)=>x===m[i]); });
+  if(bookPrefixCache.size>2000) bookPrefixCache.clear();
+  bookPrefixCache.set(key,v); return v;
 }
 function updateOpeningName(){
   const op=openingForHistory();
@@ -297,10 +326,11 @@ function updateOpeningName(){
 function lineCpWhite(line){ if(!line) return 0;
   if(line.mateIn!=null&&line.mateIn!==0) return line.mateIn>0?1500-Math.abs(line.mateIn)*10:-1500+Math.abs(line.mateIn)*10;
   return line.scoreCp||0; }
-async function analyze(fen){
-  if(evalCache[fen]) return evalCache[fen];
-  const r=await engineSearch(fen, ANALYSIS);
-  evalCache[fen]=r; return r;
+async function analyze(fen, priority){
+  if(evalCache[fen]){ const r=evalCache[fen]; delete evalCache[fen]; evalCache[fen]=r; return r; }
+  const r=await engineSearch(fen, ANALYSIS, priority==null?2:priority);
+  if(r&&r.lines&&r.lines.length){ evalCache[fen]=r; persistEvalCache(); }
+  return r;
 }
 function showEval(cpWhite, mateIn){
   const pct=Classify.winPct(cpWhite);
@@ -479,7 +509,7 @@ async function refreshSuggestions(){
   const fen=curFen(), gen=gameGen;
   if(suggestionFen===fen&&suggestionLines.length){ renderSuggestionPanel(); render(); return; }
   renderSuggestionPanel();
-  const r=await analyze(fen);
+  const r=await analyze(fen,1);
   if(seq!==suggestionSeq||gen!==gameGen||curFen()!==fen||!suggestionsVisible()) return;
   suggestionLines=(r.lines||[]).slice(0,3);
   suggestionFen=fen; suggestionPreviewUci=null;
@@ -579,6 +609,7 @@ async function doHumanMove(uci){
   if(retryCtx) return retryMove(uci);
   const fenBefore=game.fen(), ply=game.history().length;
   const mv=game.move(uci); if(!mv) return;
+  playSound(game.inCheck()?'check':mv.captured?'capture':'move');
   clearSuggestions();
   lastMove=mv; render(); setStatus();
   const gen=gameGen;
@@ -603,13 +634,13 @@ async function aiMove(){
   thinking=true; setStatus('Engine thinking…'); renderSuggestionPanel();
   const gen=gameGen, fenBefore=game.fen(), ply=game.history().length;
   const started=Date.now();
-  const r=await engineSearch(fenBefore,{skill:level});
+  const r=await engineSearch(fenBefore,{skill:level},0);
   if(gen!==gameGen||game.fen()!==fenBefore){ thinking=false; return; }
   await botPace(level,Date.now()-started);
   if(gen!==gameGen||game.fen()!==fenBefore){ thinking=false; return; }
   thinking=false;
   if(!r.bestmove){ checkEnd(); return; }
-  const mv=game.move(r.bestmove); lastMove=mv; render(); setStatus();
+  const mv=game.move(r.bestmove); lastMove=mv; playSound(game.inCheck()?'check':mv.captured?'capture':'move'); render(); setStatus();
   classifyMove(ply,fenBefore,mv).then(()=>renderMoves());
   showEvalFor(game.fen());
   await animateMove(mv);
@@ -648,7 +679,7 @@ function checkEnd(){
 function newGame(){
   gameGen++; thinking=false; animating=false; resultCounted=false; gameAssisted=false;
   mode='play'; analysisMode=false; $('btnAnalysis').textContent='🔬 Analysis: off';
-  game=new Chess(); classifications={}; evalCache={}; lastMove=null; selected=null; viewPly=null; gameOver=false; openingCtx=puzzleCtx=retryCtx=botCtx=null;
+  game=new Chess(); classifications={}; lastMove=null; selected=null; viewPly=null; gameOver=false; openingCtx=puzzleCtx=retryCtx=botCtx=null;
   clearSuggestions();
   const c=$('colorSel').value;
   playerColor = c==='random' ? (Math.random()<.5?'w':'b') : c;
@@ -1635,10 +1666,71 @@ $('btnExportData').onclick=()=>{
 $('btnResetData').onclick=()=>{ if(confirm('Reset all progress, mistakes, repertoire and drills?')){
   stats={games:0,wins:0,draws:0,losses:0,cls:{},quizRight:0,quizWrong:0,puzzlesSolved:0,puzzleRating:1000,estRating:900,reviews:0,botSessions:0,botAdherence:0,assistedGames:0}; puzzleStreak=0; renderPuzzleStreak();
   mistakes=[]; repertoire=[]; srs={}; weak=ChessTraining.emptyWeak(); daily=ChessTraining.rollDaily(null); courseProgress=ChessCourses.emptyProgress(); selectedCourseId=null; saveAll(); renderStats(); renderCourses(); renderRepertoire(); renderDrills(); renderToday(); } };
+/* Optional move sounds: tiny WebAudio clicks, no audio files. Default off. */
+let audioCtx=null;
+function playSound(kind){
+  if(!playPrefs.sound) return;
+  try{
+    audioCtx=audioCtx||new (window.AudioContext||window.webkitAudioContext)();
+    const t=audioCtx.currentTime, o=audioCtx.createOscillator(), g=audioCtx.createGain();
+    o.type='sine'; o.frequency.value=kind==='capture'?180:kind==='check'?660:kind==='castle'?440:320;
+    g.gain.setValueAtTime(0.08,t); g.gain.exponentialRampToValueAtTime(0.001,t+0.09);
+    o.connect(g); g.connect(audioCtx.destination); o.start(t); o.stop(t+0.1);
+  }catch(e){}
+}
+const soundSel=$('soundSel');
+if(soundSel){ soundSel.value=playPrefs.sound?'on':'off';
+  soundSel.onchange=()=>{ playPrefs.sound=soundSel.value==='on'; savePlayPrefs(); playSound('move'); }; }
+
+/* Drag pieces (pointer events) in addition to tap-tap. */
+(function initDrag(){
+  const board=$('board'); if(!board) return;
+  let drag=null;
+  board.addEventListener('pointerdown',e=>{
+    const sqEl=e.target.closest&&e.target.closest('.sq'); if(!sqEl||animating||thinking) return;
+    const sq=sqEl.dataset.square, cell=game.get(sq);
+    if(!cell||cell.color!==game.turn()||!humanTurn()) return;
+    drag={from:sq,x:e.clientX,y:e.clientY,moved:false,ghost:null};
+  });
+  board.addEventListener('pointermove',e=>{
+    if(!drag) return;
+    if(!drag.moved&&Math.hypot(e.clientX-drag.x,e.clientY-drag.y)<8) return;
+    if(!drag.moved){ drag.moved=true; selected=drag.from; legalCache=game.moves({square:drag.from,verbose:true}); render();
+      const src=board.querySelector('[data-square="'+drag.from+'"] .piece');
+      if(src){ drag.ghost=src.cloneNode(true); drag.ghost.className+=' dragGhost'; document.body.appendChild(drag.ghost); src.classList.add('animHidden'); } }
+    if(drag.ghost){ drag.ghost.style.left=e.clientX+'px'; drag.ghost.style.top=e.clientY+'px'; }
+    e.preventDefault();
+  });
+  const endDrag=async e=>{
+    if(!drag) return; const d=drag; drag=null;
+    if(d.ghost) d.ghost.remove();
+    if(!d.moved) return;
+    const el=document.elementFromPoint(e.clientX,e.clientY);
+    const sqEl=el&&el.closest&&el.closest('.sq');
+    const to=sqEl&&sqEl.dataset.square;
+    const cand=to?legalCache.filter(m=>m.to===to):[];
+    if(cand.length){ if(cand[0].promotion){ choosePromotion(cand); return; } await doHumanMove(cand[0].uci); }
+    else { selected=null; legalCache=[]; render(); }
+  };
+  board.addEventListener('pointerup',endDrag);
+  board.addEventListener('pointercancel',endDrag);
+})();
+
 document.addEventListener('keydown',e=>{ const t=e.target; if(e.metaKey||e.ctrlKey||e.altKey||(t&&(t.tagName==='INPUT'||t.tagName==='TEXTAREA'||t.tagName==='SELECT'||t.isContentEditable))) return;
+  const k=e.key.toLowerCase();
   if(e.key==='ArrowLeft') $('btnBack').click();
-  if(e.key==='ArrowRight') $('btnFwd').click();
-  if(e.key==='f'||e.key==='F') $('btnFlip').click();
+  else if(e.key==='ArrowRight') $('btnFwd').click();
+  else if(k==='f') $('btnFlip').click();
+  else if(k==='n') $('btnNew').click();
+  else if(k==='h') $('btnHint').click();
+  else if(k==='u') $('btnTakeback').click();
+  else if(k==='s'){ const order=['off','hints','top3'];
+    playPrefs.suggestions=order[(order.indexOf(playPrefs.suggestions)+1)%3]; savePlayPrefs();
+    if($('suggestionSel')) $('suggestionSel').value=playPrefs.suggestions;
+    suggestionsRevealed=playPrefs.suggestions==='hints'; refreshSuggestions(); }
+  else if(['1','2','3'].includes(k)&&suggestionsVisible()&&suggestionLines[+k-1])
+    playSuggestion(suggestionLines[+k-1].uci);
+  else if(k==='?') alert('Shortcuts: arrows view moves, F flip, N new, H hint, U takeback, S suggestions, 1/2/3 play suggestion');
 });
 if('serviceWorker' in navigator && location.protocol.startsWith('http'))
   navigator.serviceWorker.register('sw.js').catch(()=>{});
@@ -1651,4 +1743,7 @@ $('egRetry').onclick=()=>{ const eg=(endgameCtx&&endgameCtx.eg)||lastEndgame; if
 /* init */
 renderOpeningList(); renderCourses(); renderRepertoire(); renderDrills(); renderStats(); renderToday(); renderEndgames();
 newGame(); switchTab('today');
+(function(){ const idle=window.requestIdleCallback||(fn=>setTimeout(fn,2500));
+  idle(()=>{ try{ if(navigator.connection&&navigator.connection.saveData) return; }catch(e){}
+    loadLichessPuzzles().catch(()=>{}); },{timeout:6000}); })();
 })();

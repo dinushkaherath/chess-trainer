@@ -114,6 +114,9 @@
             <option value="top3">Top 3 always</option>
           </select>
         </label>
+        <label>Sound
+          <select id="soundSel"><option value="off">Off</option><option value="on">On</option></select>
+        </label>
         <label>Bot speed
           <select id="botSpeedSel">
             <option value="fast">Fast</option>
@@ -122,6 +125,7 @@
         </label>
       </div>
       <p id="gameStatus" class="status">Your move.</p>
+      <p class="muted small">Drag or tap pieces · keys: N new · H hint · U takeback · S suggestions · 1/2/3 play suggestion · ? all</p>
       <p id="openingName" class="muted"></p>
       <div id="lastClass"></div>
       <section id="suggestions" class="hidden" aria-label="Suggested moves">
@@ -231,14 +235,14 @@
   Open source (MIT app). Openings + 8,000 puzzles: lichess data (CC0). Engine: original clean-room JS engine in this repo — no Stockfish/GPL code.
   <a href="README.md">README</a> · <a href="LICENSE">License</a>
 </footer>
-<script src="js/chess.js"></script>
-<script src="js/engine.js"></script>
-<script src="js/classify.js"></script>
-<script src="js/openings-data.js"></script>
-<script src="js/puzzles-data.js"></script>
-<script src="js/training.js"></script>
-<script src="js/courses.js"></script>
-<script src="js/opening-practice.js"></script>
-<script src="js/app.js"></script>
+<script defer src="js/chess.js"></script>
+<script defer src="js/engine.js"></script>
+<script defer src="js/classify.js"></script>
+<script defer src="js/openings-data.js"></script>
+<script defer src="js/puzzles-data.js"></script>
+<script defer src="js/training.js"></script>
+<script defer src="js/courses.js"></script>
+<script defer src="js/opening-practice.js"></script>
+<script defer src="js/app.js"></script>
 </body>
 </html>
