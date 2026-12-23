@@ -121,3 +121,21 @@ a{color:var(--accent)}
 .egItem:hover,.egItem.sel{background:var(--panel2);border-color:var(--accent)}
 
 @media(max-width:760px){body[data-tab=today] #panel{order:-1;width:100%}}
+
+/* opening courses */
+.courseCard{border:1px solid #45423e;border-radius:10px;padding:10px 12px;margin:8px 0;background:var(--panel2)}
+.courseCard.recommended{border-color:var(--accent)}
+.courseCard h4{margin:0 0 4px}
+.courseMeta{display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin:6px 0}
+.badge{background:var(--accent2);color:#fff;border-radius:20px;padding:1px 9px;font-size:12px;font-weight:700}
+.badge.alt{background:#45423e}
+.progressBar{height:8px;background:#3a3835;border-radius:4px;overflow:hidden;margin:6px 0}
+.progressBar>div{height:100%;background:var(--accent)}
+.unitBlock{border-top:1px solid #45423e;padding:10px 0}
+.unitBlock h4{margin:0 0 4px}
+.lessonRow{display:flex;gap:8px;align-items:center;flex-wrap:wrap;padding:7px 8px;border-radius:8px;margin:4px 0;background:var(--panel2)}
+.lessonRow.locked{opacity:.55}
+.lessonRow .grow{flex:1 1 180px;min-width:0}
+.lessonRow button{padding:5px 10px}
+details.unitIdeas{margin:4px 0}
+details.unitIdeas summary{cursor:pointer;color:var(--muted)}

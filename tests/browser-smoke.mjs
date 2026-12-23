@@ -54,6 +54,33 @@ check('endgame list + start', await evalJs(`(()=>{document.querySelector('[data-
   return n>=8 && document.getElementById('egStatus').textContent.includes('Queen');})()`));
 check('puzzle theme filter populated', await evalJs("document.querySelectorAll('#pzTheme option').length")>4);
 check('opening list populated after tab', await evalJs("document.querySelector('[data-tab=openings]').click(); document.querySelectorAll('.opItem').length")>10);
+
+/* opening courses: cards, recommendation, adopt, learn, quiz gate */
+check('course cards for 4 rating bands', await evalJs("document.querySelectorAll('[data-course-card]').length")===4);
+check('course recommendation renders', /Recommended for you/.test(await evalJs("document.getElementById('courseRecommend').textContent")||''));
+check('course detail lessons render', await evalJs("document.querySelectorAll('[data-lesson-row]').length")>=12);
+check('second lesson quiz locked by gate', await evalJs("document.querySelector('[data-lesson-quiz=beg-london-kid]').disabled")===true);
+await evalJs("document.querySelector('[data-course-adopt=beginner]').click()");
+check('adopt course fills repertoire + persists', await evalJs(
+  "(()=>{const c=JSON.parse(localStorage.getItem('ct:courses')||'{}');const r=JSON.parse(localStorage.getItem('ct:repertoire')||'[]');return c.adoptedCourseId==='beginner'&&r.length>=4;})()"));
+await evalJs("document.querySelector('[data-lesson-learn=beg-london-main]').click()");
+await evalJs("for(let i=0;i<5;i++) document.getElementById('opNext').click()");
+const learnStatus=await evalJs("document.getElementById('opStatus').textContent");
+check('course learn step shows checkpoint explanation', /Move 5\//.test(learnStatus||'') && /Bf4 first/.test(learnStatus||''), learnStatus);
+await evalJs("document.querySelector('[data-lesson-quiz=beg-london-main]').click()");
+await sleep(300);
+for(const uci of ['d2d4','g1f3','c1f4','e2e3','c2c3','b1d2','f4g3','f1d3','e1g1']){
+  await evalJs(`document.querySelector('[data-square=${uci.slice(0,2)}]').click()`);
+  await sleep(200);
+  await evalJs(`document.querySelector('[data-square=${uci.slice(2,4)}]').click()`);
+  await sleep(800); // opponent book reply
+}
+const quizStatus=await evalJs("document.getElementById('opStatus').textContent");
+check('course quiz pass masters lesson', /Passed/.test(quizStatus||'') && /mastered/.test(quizStatus||''), quizStatus);
+check('quiz gate unlocks next lesson', await evalJs("document.querySelector('[data-lesson-quiz=beg-london-kid]').disabled")===false);
+check('course progress persisted', await evalJs(
+  "(()=>{const c=JSON.parse(localStorage.getItem('ct:courses')||'{}');const l=c.lessons&&c.lessons['beg-london-main'];return !!(l&&l.masteredAt&&l.dueAt>Date.now());})()"));
+
 await evalJs("document.querySelector('[data-tab=today]').click()");
 let shot=await send('Page.captureScreenshot',{format:'png'});
 writeFileSync(join(root,'screenshots/today-desktop.png'),Buffer.from(shot.result.data,'base64'));
@@ -178,6 +205,12 @@ for (const [theme,pieces] of [['classic','outline'],['green','svg'],['blue','fil
 }
 await squareCheck('mobile themed');
 await setAppearance('classic','outline');
+await evalJs("document.querySelector('[data-tab=openings]').click(); document.getElementById('courseCards').scrollIntoView()");
+await sleep(400);
+check('mobile courses no horizontal overflow', await evalJs("document.documentElement.scrollWidth<=window.innerWidth+1"),
+  await evalJs("document.documentElement.scrollWidth+'/'+window.innerWidth"));
+shot=await send('Page.captureScreenshot',{format:'png'});
+writeFileSync(join(root,'screenshots/courses-mobile.png'),Buffer.from(shot.result.data,'base64'));
 check('no console errors', errors.length===0, errors.join(' | '));
 proc.kill();
 console.log(failures? failures+' FAILURES':'ALL PASS');

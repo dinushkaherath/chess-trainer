@@ -16,7 +16,8 @@ let daily = ChessTraining.rollDaily(store.get('daily', null));
 let mistakes = store.get('mistakes', []);      // {fen,san,bestSan,key,cpLoss,date,opening}
 let repertoire = store.get('repertoire', []);  // opening indexes/names
 let srs = store.get('srs', {});                // key -> {due,interval,ease,label,kind,ref}
-function saveAll(){ store.set('stats',stats); store.set('mistakes',mistakes.slice(0,200)); store.set('repertoire',repertoire); store.set('srs',srs); store.set('weak',weak); store.set('daily',daily); }
+let courseProgress = Object.assign(ChessCourses.emptyProgress(), store.get('courses', {}));
+function saveAll(){ store.set('stats',stats); store.set('mistakes',mistakes.slice(0,200)); store.set('repertoire',repertoire); store.set('srs',srs); store.set('weak',weak); store.set('daily',daily); store.set('courses',courseProgress); }
 function srsAdd(key,label,kind,ref,good){
   const now=Date.now(), cur=srs[key]||{interval:0,ease:2.5};
   cur.interval = good ? Math.max(1, Math.round((cur.interval||0.5)*cur.ease)) : 0;
@@ -456,10 +457,18 @@ function selectOpening(op){
   $('opMoves').textContent=op.pgn;
   renderOpeningList();
 }
-function startLearn(op){
-  mode='learn'; openingCtx={op,ply:0,quizColor:null};
-  game=new Chess(); classifications={}; viewPly=null; orientation='w'; lastMove=null;
-  render(); $('opStatus').textContent='Learn: step through '+op.name+'. Ideas: '+op.ideas;
+function checkpointText(lesson,ply){
+  if(!lesson||!lesson.checkpoints) return '';
+  let txt=lesson.intro||'';
+  for(const [p,t] of lesson.checkpoints) if(ply>=p) txt=t;
+  return txt;
+}
+function startLearn(op,courseRef){
+  mode='learn'; openingCtx={op,ply:0,quizColor:null,course:courseRef||null,mistakes:0};
+  game=new Chess(); classifications={}; viewPly=null; orientation=op.color||'w'; lastMove=null;
+  render();
+  $('opStatus').textContent='Learn: '+op.name+'. '+(courseRef?checkpointText(courseRef.lesson,0):'Ideas: '+op.ideas)+' Use Step ▶.';
+  if(courseRef){ courseProgress=ChessCourses.markLearned(courseProgress,courseRef.lesson.id); saveAll(); renderCourses(); }
 }
 function learnStep(dir){
   if(!openingCtx) return;
@@ -468,14 +477,19 @@ function learnStep(dir){
   game=new Chess(); lastMove=null;
   for(let i=0;i<openingCtx.ply;i++) lastMove=game.move(op.moves[i]);
   render(); showEvalFor(game.fen());
+  const cp=openingCtx.course?checkpointText(openingCtx.course.lesson,openingCtx.ply):'';
   $('opStatus').textContent='Move '+openingCtx.ply+'/'+op.moves.length+
-    (openingCtx.ply<op.moves.length?' — next: '+op.moves[openingCtx.ply]:' — line complete. Now quiz it!');
+    (openingCtx.ply<op.moves.length?' — next: '+op.moves[openingCtx.ply]:' — line complete. Now quiz it!')+
+    (cp?' '+cp:'');
+  if(openingCtx.course&&openingCtx.ply>=op.moves.length){
+    courseProgress=ChessCourses.markLearned(courseProgress,openingCtx.course.lesson.id); saveAll(); }
 }
-function startQuiz(op,color){
-  mode='quiz'; openingCtx={op,ply:0,quizColor:color};
+function startQuiz(op,color,courseRef){
+  mode='quiz'; openingCtx={op,ply:0,quizColor:color,course:courseRef||null,mistakes:0};
   game=new Chess(); classifications={}; viewPly=null; orientation=color; lastMove=null;
   render();
-  $('opStatus').textContent='Quiz as '+(color==='w'?'White':'Black')+': play the book moves of '+op.name+'.';
+  $('opStatus').textContent='Quiz as '+(color==='w'?'White':'Black')+': play the book moves of '+op.name+'.'+
+    (courseRef?' Pass with at most 2 wrong moves to unlock the next lesson. Goal: '+courseRef.lesson.goal:'');
   if(game.turn()!==color) setTimeout(quizOpponent,400);
 }
 function quizOpponent(){
@@ -494,14 +508,32 @@ async function quizMove(uci){
     if(openingCtx.ply>=op.moves.length) quizDone(true);
     else setTimeout(quizOpponent,450);
   } else {
-    stats.quizWrong++; ChessTraining.recordWeak(weak,{openingFamily:op.family,bad:true});
-    $('opStatus').textContent='❌ Not the book move. The line plays '+expected+'. '+(op.ideas||'');
-    srsAdd('opening:'+op.name,'Opening quiz: '+op.name,'opening',op.name,false);
+    stats.quizWrong++; openingCtx.mistakes=(openingCtx.mistakes||0)+1;
+    ChessTraining.recordWeak(weak,{openingFamily:op.family,bad:true});
+    const cp=openingCtx.course?checkpointText(openingCtx.course.lesson,openingCtx.ply):'';
+    $('opStatus').textContent='❌ Not the book move ('+openingCtx.mistakes+' wrong). The line plays '+expected+'. '+(cp||op.ideas||'');
+    if(!openingCtx.course) srsAdd('opening:'+op.name,'Opening quiz: '+op.name,'opening',op.name,false);
     renderDrills();
   }
   saveAll(); renderStats();
 }
 function quizDone(ok){
+  const ctx=openingCtx;
+  if(ctx&&ctx.course){
+    const res=ChessCourses.recordQuiz(courseProgress,ctx.course.lesson.id,ctx.mistakes||0);
+    courseProgress=res.progress;
+    srsAdd('course:'+ctx.course.lesson.id,'Course review: '+ctx.course.unit.title+' — '+ctx.course.lesson.title,'course',ctx.course.lesson.id,res.passed);
+    if(res.passed){
+      const nxt=ChessCourses.nextLesson(courseProgress,ctx.course.course);
+      $('opStatus').textContent='🎉 Passed ('+(ctx.mistakes||0)+' wrong) — '+ctx.course.lesson.title+' mastered. Review in '+res.state.intervalDays+' day(s).'+
+        (nxt&&!nxt.review?' Next lesson unlocked: '+nxt.lesson.title+'.':' Course path complete or review due next.');
+      completePlan('opening');
+    } else {
+      $('opStatus').textContent='Line complete but '+(ctx.mistakes||0)+' wrong moves — quiz gate not passed (max 2). Learn it again and retry; next lesson stays locked.';
+    }
+    saveAll(); renderCourses(); renderDrills(); renderToday();
+    return;
+  }
   $('opStatus').textContent='🎉 Line complete — '+openingCtx.op.name+' mastered this round. It will return as a spaced drill.';
   srsAdd('opening:'+openingCtx.op.name,'Opening quiz: '+openingCtx.op.name,'opening',openingCtx.op.name,true);
   completePlan('opening');
@@ -523,13 +555,121 @@ function renderDrills(){
     : 'No drills due. Quiz an opening or review a game to create drills.';
   document.querySelectorAll('[data-drill]').forEach(el=>el.onclick=()=>{
     const v=srs[el.dataset.drill]; if(!v) return;
-    if(v.kind==='opening'){ const op=OPENINGS_DATA.find(o=>o.name===v.ref); if(op){ selectOpening(op); startQuiz(op,'w'); } }
+    if(v.kind==='course'){ const hit=ChessCourses.findLesson(v.ref); if(hit) startCourseLesson(hit,'quiz'); }
+    else if(v.kind==='opening'){ const op=OPENINGS_DATA.find(o=>o.name===v.ref); if(op){ selectOpening(op); startQuiz(op,'w'); } }
     else if(v.kind==='mistake'){ switchTab('play'); analysisMode=true;
       const m=mistakes.find(x=>x.fen===v.ref);
       retryCtx={fen:v.ref,bestUci:m?m.bestUci:null,bestSan:m?m.bestSan:''};
       game=new Chess(v.ref); orientation=game.turn(); viewPly=null; render();
       $('gameStatus').textContent='Drill: find the best move here.'; }
   });
+}
+
+
+/* ---------- opening courses ---------- */
+let selectedCourseId=null;
+function esc(t){ return String(t).replace(/&/g,'&amp;').replace(/</g,'&lt;'); }
+function lessonOpening(hit){
+  const {unit,lesson}=hit;
+  const moves=lesson.moves;
+  let pgn=''; moves.forEach((m,i)=>{ pgn+=(i%2===0?(i/2+1)+'. ':'')+m+' '; });
+  return { name:unit.title+' — '+lesson.title, eco:'', family:unit.family,
+           ideas:lesson.intro, moves, pgn:pgn.trim(), color:lesson.color };
+}
+function startCourseLesson(hit,how){
+  selectedCourseId=hit.course.id;
+  const op=lessonOpening(hit);
+  selectedOpening=op;
+  $('openingDetail').classList.remove('hidden');
+  $('opTitle').textContent=hit.course.band+' · '+op.name;
+  $('opIdeas').textContent=lessonOpening(hit).ideas+' Goal: '+hit.lesson.goal;
+  $('opMoves').textContent=op.pgn;
+  renderCourses();
+  if(how==='quiz') startQuiz(op,hit.lesson.color,hit);
+  else startLearn(op,hit);
+  const d=$('openingDetail'); if(d&&d.scrollIntoView) d.scrollIntoView({block:'nearest'});
+}
+function adoptCourse(course){
+  courseProgress.adoptedCourseId=course.id;
+  for(const name of ChessCourses.repertoireNames(course))
+    if(!repertoire.includes(name)) repertoire.push(name);
+  saveAll(); renderRepertoire(); renderCourses(); renderToday();
+}
+function renderCourses(){
+  if(!$('courseCards')) return;
+  const rec=ChessCourses.recommendCourse(stats.estRating,weak,courseProgress);
+  if(!selectedCourseId) selectedCourseId=(courseProgress.adoptedCourseId||rec.course.id);
+  const next=ChessCourses.nextLesson(courseProgress,rec.course);
+  $('courseRecommend').innerHTML='<b>Recommended for you: '+esc(rec.course.title)+' ('+esc(rec.course.band)+')</b><br>'+
+    esc(rec.reason)+(next?'<br>Next lesson: <b>'+esc(next.unit.title)+' — '+esc(next.lesson.title)+'</b>'+(next.review?' (review due)':''):'<br>Course complete — review lessons stay available.')+
+    '<div class="row wrap"><button id="courseRecGo" class="primary">▶ '+(next?(next.review?'Review lesson':'Start next lesson'):'Open course')+'</button>'+
+    '<button id="courseRecAdopt">⭐ Adopt as my repertoire</button></div>';
+  const go=$('courseRecGo'), ad=$('courseRecAdopt');
+  if(go) go.onclick=()=>{ selectedCourseId=rec.course.id; renderCourses();
+    if(next) startCourseLesson(next,next.review?'quiz':'learn'); };
+  if(ad) ad.onclick=()=>adoptCourse(rec.course);
+  $('courseCards').innerHTML=ChessCourses.COURSES.map(course=>{
+    const pr=ChessCourses.courseProgress(courseProgress,course);
+    const isRec=course.id===rec.course.id, isAdopted=courseProgress.adoptedCourseId===course.id;
+    return '<div class="courseCard'+(isRec?' recommended':'')+'" data-course-card="'+course.id+'">'+
+      '<h4>'+esc(course.title)+' <span class="muted">· '+esc(course.band)+'</span></h4>'+
+      '<div>'+esc(course.tagline)+'</div>'+
+      '<div class="muted small">'+esc(course.style)+' · '+course.units.length+' openings · '+pr.total+' lessons</div>'+
+      '<div class="courseMeta">'+(isRec?'<span class="badge">Recommended</span>':'')+
+      (isAdopted?'<span class="badge alt">⭐ My repertoire</span>':'')+
+      (pr.due?'<span class="badge alt">🔁 '+pr.due+' review due</span>':'')+
+      '<span class="muted small">'+pr.mastered+'/'+pr.total+' mastered ('+pr.pct+'%)</span></div>'+
+      '<div class="progressBar"><div style="width:'+pr.pct+'%"></div></div>'+
+      '<div class="row wrap"><button data-course-view="'+course.id+'">'+(selectedCourseId===course.id?'Viewing':'View course')+'</button>'+
+      '<button data-course-adopt="'+course.id+'">⭐ Adopt repertoire</button></div></div>';
+  }).join('');
+  document.querySelectorAll('[data-course-view]').forEach(el=>el.onclick=()=>{
+    selectedCourseId=el.dataset.courseView; renderCourses(); });
+  document.querySelectorAll('[data-course-adopt]').forEach(el=>el.onclick=()=>{
+    const c=ChessCourses.findCourse(el.dataset.courseAdopt); if(c){ selectedCourseId=c.id; adoptCourse(c); } });
+  renderCourseDetail();
+}
+function renderCourseDetail(){
+  const box=$('courseDetail'); if(!box) return;
+  const course=ChessCourses.findCourse(selectedCourseId);
+  if(!course){ box.classList.add('hidden'); box.innerHTML=''; return; }
+  const pr=ChessCourses.courseProgress(courseProgress,course);
+  const now=Date.now();
+  let html='<h3>'+esc(course.title)+' — '+esc(course.band)+'</h3><p class="muted">'+esc(course.why)+'</p>'+
+    '<p class="muted small">'+pr.mastered+'/'+pr.total+' lessons mastered · quiz gate: pass each lesson (≤2 wrong) to unlock the next · reviews return 1/3/7/14/30 days out.</p>';
+  for(const unit of course.units){
+    html+='<div class="unitBlock"><h4>'+esc(unit.slot)+': '+esc(unit.title)+'</h4>'+
+      '<div class="muted small">'+esc(unit.why)+'</div>'+
+      '<details class="unitIdeas"><summary>Ideas, breaks, common mistakes</summary>'+
+      '<div class="small"><b>Ideas:</b><ul>'+unit.ideas.map(i=>'<li>'+esc(i)+'</li>').join('')+'</ul>'+
+      '<b>Pawn breaks:</b><ul>'+unit.breaks.map(i=>'<li>'+esc(i)+'</li>').join('')+'</ul>'+
+      '<b>Common mistakes:</b><ul>'+unit.mistakes.map(i=>'<li>'+esc(i)+'</li>').join('')+'</ul></div></details>';
+    for(const lesson of unit.lessons){
+      const st=ChessCourses.lessonState(courseProgress,lesson.id);
+      const mastered=ChessCourses.isMastered(courseProgress,lesson.id);
+      const unlocked=ChessCourses.lessonUnlocked(courseProgress,course,lesson.id);
+      const due=st&&st.dueAt&&st.dueAt<=now;
+      const icon=mastered?(due?'🔁':'✅'):unlocked?'▶':'🔒';
+      html+='<div class="lessonRow'+(unlocked||mastered?'':' locked')+'" data-lesson-row="'+lesson.id+'">'+
+        '<span>'+icon+'</span><span class="grow"><b>'+esc(lesson.title)+'</b> '+
+        '<span class="muted small">'+lesson.kind+' · '+(lesson.color==='w'?'White':'Black')+
+        (st&&st.attempts?' · best '+st.bestMistakes+' wrong':'')+(due?' · review due':'')+'</span>'+
+        '<br><span class="muted small">'+esc(lesson.goal)+'</span></span>'+
+        '<button data-lesson-learn="'+lesson.id+'">Learn</button>'+
+        '<button data-lesson-quiz="'+lesson.id+'"'+(unlocked||mastered?'':' disabled title="Pass the previous lesson quiz first"')+'>Quiz</button></div>';
+    }
+    html+='</div>';
+  }
+  box.innerHTML=html; box.classList.remove('hidden');
+  document.querySelectorAll('[data-lesson-learn]').forEach(el=>el.onclick=()=>{
+    const hit=ChessCourses.findLesson(el.dataset.lessonLearn); if(hit) startCourseLesson(hit,'learn'); });
+  document.querySelectorAll('[data-lesson-quiz]').forEach(el=>el.onclick=()=>{
+    const hit=ChessCourses.findLesson(el.dataset.lessonQuiz); if(hit) startCourseLesson(hit,'quiz'); });
+}
+function nextCourseForToday(){
+  const rec=ChessCourses.recommendCourse(stats.estRating,weak,courseProgress);
+  const course=(courseProgress.adoptedCourseId&&ChessCourses.findCourse(courseProgress.adoptedCourseId))||rec.course;
+  return { course, rec, next:ChessCourses.nextLesson(courseProgress,course) };
 }
 
 /* ---------- puzzles ---------- */
@@ -657,7 +797,9 @@ function renderToday(){
   if(!$('dailyPlan')) return;
   daily=ChessTraining.rollDaily(daily);
   const tip=ChessTraining.coachTip(coachCtx());
-  const coachHtml='<b>'+tip.title+'</b><br>'+tip.text;
+  const nc=nextCourseForToday();
+  const coachHtml='<b>'+tip.title+'</b><br>'+tip.text+
+    (nc.next?'<br><span class="muted">Opening course ('+nc.course.band+'): next '+(nc.next.review?'review':'lesson')+' — '+nc.next.unit.title+', '+nc.next.lesson.title+'.</span>':'');
   $('coachTip').innerHTML=coachHtml;
   if($('coachTip2')) $('coachTip2').innerHTML=coachHtml;
   $('goalSel').value=String(daily.goal||20);
@@ -683,7 +825,9 @@ function renderToday(){
 function planDetail(item){
   const w=ChessTraining.weaknessSummary(weak,stats);
   if(item.id==='puzzles'){ const t=w.find(x=>x.theme); return t?'Target your weak theme: '+t.theme+' — 5 puzzles, full calculation first':item.detail; }
-  if(item.id==='opening'){ const o=w.find(x=>x.family); return o?'Quiz a '+o.family+' line — your weakest family':item.detail; }
+  if(item.id==='opening'){ const nc=nextCourseForToday();
+    if(nc.next) return (nc.next.review?'Review due: ':'Next lesson: ')+nc.next.unit.title+' — '+nc.next.lesson.title+' ('+nc.course.band+')';
+    const o=w.find(x=>x.family); return o?'Quiz a '+o.family+' line — your weakest family':item.detail; }
   if(item.id==='game'){ const lvl=ChessTraining.recommendedLevel(stats.estRating,ChessEngine.LEVELS);
     const L=ChessEngine.LEVELS[lvl-1]; return 'Play level '+lvl+' ('+L.name+' ~'+L.elo+'), then review every mistake'; }
   if(item.id==='endgame'){ const wp=ChessTraining.worstPhase(weak);
@@ -695,11 +839,14 @@ function planAction(id,theme){
     const t=theme||(ChessTraining.weaknessSummary(weak,stats).find(x=>x.theme)||{}).theme;
     if(t) $('pzTheme').value=t;
     $('pzRandom').click(); }
-  else if(id==='opening'){ switchTab('openings'); renderDrills();
-    const due=Object.values(srs).find(v=>v.kind==='opening'&&v.due<=Date.now());
-    const name=due?due.ref:(repertoire[0]||null);
-    const op=name?OPENINGS_DATA.find(o=>o.name===name):OPENINGS_DATA.find(o=>o.family==='Italian Game')||OPENINGS_DATA[0];
-    if(op){ selectOpening(op); startQuiz(op,'w'); } }
+  else if(id==='opening'){ switchTab('openings'); renderDrills(); renderCourses();
+    const nc=nextCourseForToday();
+    if(nc.next){ const st=ChessCourses.lessonState(courseProgress,nc.next.lesson.id);
+      startCourseLesson(nc.next,(nc.next.review||(st&&st.learnedAt))?'quiz':'learn'); }
+    else { const due=Object.values(srs).find(v=>v.kind==='opening'&&v.due<=Date.now());
+      const name=due?due.ref:(repertoire[0]||null);
+      const op=name?OPENINGS_DATA.find(o=>o.name===name):OPENINGS_DATA.find(o=>o.family==='Italian Game')||OPENINGS_DATA[0];
+      if(op){ selectOpening(op); startQuiz(op,'w'); } } }
   else if(id==='mistakes'){ switchTab('progress'); renderStats(); }
   else if(id==='endgame'){ switchTab('endgames');
     const idx=new Date().getDate()%ChessTraining.ENDGAMES.length;
@@ -796,7 +943,7 @@ function switchTab(name){
   if(name==='progress') renderStats();
   if(name==='today') renderToday();
   if(name==='endgames') renderEndgames();
-  if(name==='openings'){ renderRepertoire(); renderDrills(); }
+  if(name==='openings'){ renderCourses(); renderRepertoire(); renderDrills(); }
 }
 document.querySelectorAll('#tabs button').forEach(b=>b.onclick=()=>switchTab(b.dataset.tab));
 
@@ -836,9 +983,9 @@ $('openingSearch').oninput=renderOpeningList;
 const fams=[...new Set(OPENINGS_DATA.map(o=>o.family))].sort();
 fams.forEach(f=>{ const o=document.createElement('option'); o.value=o.textContent=f; $('familySel').appendChild(o); });
 $('familySel').onchange=renderOpeningList;
-$('opLearn').onclick=()=>selectedOpening&&startLearn(selectedOpening);
-$('opQuizW').onclick=()=>selectedOpening&&startQuiz(selectedOpening,'w');
-$('opQuizB').onclick=()=>selectedOpening&&startQuiz(selectedOpening,'b');
+$('opLearn').onclick=()=>selectedOpening&&startLearn(selectedOpening,openingCtx&&openingCtx.course);
+$('opQuizW').onclick=()=>selectedOpening&&startQuiz(selectedOpening,'w',openingCtx&&openingCtx.course);
+$('opQuizB').onclick=()=>selectedOpening&&startQuiz(selectedOpening,'b',openingCtx&&openingCtx.course);
 $('opSave').onclick=()=>{ if(selectedOpening&&!repertoire.includes(selectedOpening.name)){ repertoire.push(selectedOpening.name); saveAll(); renderRepertoire(); } };
 $('opPrev').onclick=()=>learnStep(-1);
 $('opNext').onclick=()=>learnStep(1);
@@ -870,12 +1017,12 @@ $('pzSolution').onclick=()=>{ if(puzzleCtx){ const pz=puzzleCtx.pz;
   for(const uci of pz.solution){ const mv=g.move(uci); sans.push(mv?mv.san:uci); }
   $('puzzleStatus').textContent='Solution: '+sans.join(' '); } };
 $('btnExportData').onclick=()=>{
-  const blob=new Blob([JSON.stringify({stats,mistakes,repertoire,srs,weak,daily},null,2)],{type:'application/json'});
+  const blob=new Blob([JSON.stringify({stats,mistakes,repertoire,srs,weak,daily,courses:courseProgress},null,2)],{type:'application/json'});
   const a=document.createElement('a'); a.href=URL.createObjectURL(blob); a.download='chess-trainer-data.json'; a.click();
 };
 $('btnResetData').onclick=()=>{ if(confirm('Reset all progress, mistakes, repertoire and drills?')){
   stats={games:0,wins:0,draws:0,losses:0,cls:{},quizRight:0,quizWrong:0,puzzlesSolved:0,puzzleRating:1000,estRating:900,reviews:0};
-  mistakes=[]; repertoire=[]; srs={}; weak=ChessTraining.emptyWeak(); daily=ChessTraining.rollDaily(null); saveAll(); renderStats(); renderRepertoire(); renderDrills(); renderToday(); } };
+  mistakes=[]; repertoire=[]; srs={}; weak=ChessTraining.emptyWeak(); daily=ChessTraining.rollDaily(null); courseProgress=ChessCourses.emptyProgress(); selectedCourseId=null; saveAll(); renderStats(); renderCourses(); renderRepertoire(); renderDrills(); renderToday(); } };
 document.addEventListener('keydown',e=>{
   if(e.key==='ArrowLeft') $('btnBack').click();
   if(e.key==='ArrowRight') $('btnFwd').click();
@@ -890,6 +1037,6 @@ $('egHint').onclick=async()=>{ const r=await analyze(game.fen()); const l=r.line
 $('egRetry').onclick=()=>{ if(endgameCtx) startEndgame(endgameCtx.eg); };
 
 /* init */
-renderOpeningList(); renderRepertoire(); renderDrills(); renderStats(); renderToday(); renderEndgames();
+renderOpeningList(); renderCourses(); renderRepertoire(); renderDrills(); renderStats(); renderToday(); renderEndgames();
 newGame(); switchTab('today');
 })();

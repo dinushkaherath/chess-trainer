@@ -16,6 +16,18 @@ until they stick.
   that sacrifices material and holds; Great = essentially the only move;
   Book = known opening theory; the rest by centipawn/win-probability loss.
   Eval bar, MultiPV engine lines, hint, takeback, flip, promotion picker.
+- **Opening courses by rating** — curated repertoires per band, each with
+  White options plus Black answers to 1.e4 and 1.d4, main/sideline/trap
+  lessons with specific plans, pawn breaks and common mistakes:
+  Beginner <1000 (London, Italian, Scandinavian, Slav) ·
+  Improving 1000–1400 (Scotch, Queen's Gambit, Caro-Kann, QGD) ·
+  Intermediate 1400–1800 (Ruy Lopez, anti-system toolkit, Najdorf,
+  King's Indian, Catalan) · Advanced 1800+ (English, deep Ruy,
+  deep Najdorf, Nimzo/QID, Grünfeld). 54 lessons, quiz gate
+  (pass with ≤2 wrong to unlock the next), mastery + review scheduling
+  (1/3/7/14/30 days), one-click **adopt as my repertoire**, and the
+  daily plan points at your next lesson / review due. Recommendation
+  follows your estimated rating and weakest opening family.
 - **Openings trainer** — 433 named lines / 46 families (Sicilian, Ruy Lopez,
   Italian, London, Caro-Kann, French, QGD, KID, English, …) with ECO codes and
   the ideas behind each. **Learn** step-by-step, **Quiz** as White or Black
@@ -94,6 +106,7 @@ Deploy: push to GitHub and enable **Settings → Pages → Deploy from branch**
 | `js/puzzles-lichess.js` | 8,000 Lichess puzzles (CC0, lazy-loaded, offline-cached) |
 | `data/build-puzzles.py` | Regenerates puzzle subset from Lichess DB |
 | `js/training.js` | Daily plan, weakness tracking, coach, endgames, explanations |
+| `js/courses.js` | Opening courses by rating band: repertoires, lessons, mastery/review logic |
 | `docs/LEARNING-AUDIT.md` | Honest audit vs chess.com/lichess + roadmap |
 | `js/app.js` | UI: board, play/openings/puzzles/progress, review, SRS drills |
 | `data/build-openings.py` | Regenerates openings data from source |
