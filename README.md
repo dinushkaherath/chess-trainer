@@ -16,6 +16,17 @@ until they stick.
   that sacrifices material and holds; Great = essentially the only move;
   Book = known opening theory; the rest by centipawn/win-probability loss.
   Eval bar, MultiPV engine lines, hint, takeback, flip, promotion picker.
+- **Suggestion mode** — Off / Hints only (default) / Top 3 always, in Play
+  and analysis: top-3 engine moves with eval (White's side), rank label
+  (Best/Book/Excellent/…), principal line, and colour-coded arrows on the
+  board. Tap a card to preview its line, ▶ Play to move it. Showing
+  suggestions in a game marks it **assisted**: the result still counts in
+  W/D/L and the daily plan, but estimated rating does not move.
+- **Bot pacing + animation** — bot replies land after a short human beat
+  (~450–900ms by level, search time included; Fast ≈150–280ms) and the
+  piece slides in ~200ms (castling rook, promotion and captures included).
+  Applies to engine games, opening-bot, quiz/learn replies, puzzles and
+  endgames; input locks during the slide; reduced-motion turns it off.
 - **Opening courses by rating** — curated repertoires per band, each with
   White options plus Black answers to 1.e4 and 1.d4, main/sideline/trap
   lessons with specific plans, pawn breaks and common mistakes:

@@ -106,9 +106,32 @@
         <button id="btnNew" class="primary">New game</button>
         <button id="btnResign">Resign</button>
       </div>
+      <div class="row wrap" id="playPrefs">
+        <label>Suggestions
+          <select id="suggestionSel">
+            <option value="off">Off</option>
+            <option value="hints">Hints only</option>
+            <option value="top3">Top 3 always</option>
+          </select>
+        </label>
+        <label>Bot speed
+          <select id="botSpeedSel">
+            <option value="fast">Fast</option>
+            <option value="normal">Normal</option>
+          </select>
+        </label>
+      </div>
       <p id="gameStatus" class="status">Your move.</p>
       <p id="openingName" class="muted"></p>
       <div id="lastClass"></div>
+      <section id="suggestions" class="hidden" aria-label="Suggested moves">
+        <div class="suggestionHead">
+          <h3>💡 Suggested moves</h3>
+          <span id="suggestionAssisted" class="badge alt hidden">Assisted game</span>
+        </div>
+        <p id="suggestionStatus" class="muted small"></p>
+        <div id="suggestionList"></div>
+      </section>
       <h3>Moves</h3>
       <ol id="moveList"></ol>
       <h3>Engine lines</h3>

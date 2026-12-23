@@ -85,7 +85,7 @@ for(const uci of ['d2d4','g1f3','c1f4','e2e3','c2c3','b1d2','f4g3','f1d3','e1g1'
   await evalJs(`document.querySelector('[data-square=${uci.slice(0,2)}]').click()`);
   await sleep(200);
   await evalJs(`document.querySelector('[data-square=${uci.slice(2,4)}]').click()`);
-  await sleep(800); // opponent book reply
+  await sleep(1300); // opponent book reply: pacing beat + slide
 }
 const quizStatus=await evalJs("document.getElementById('opStatus').textContent");
 check('course quiz pass masters lesson', /Passed/.test(quizStatus||'') && /mastered/.test(quizStatus||''), quizStatus);
@@ -98,7 +98,7 @@ check('course progress persisted', await evalJs(
 await evalJs("document.querySelector('[data-lesson-learn=beg-london-main]').click()");
 await sleep(400);
 await evalJs("document.querySelector('[data-square=d2]').click()"); await sleep(200);
-await evalJs("document.querySelector('[data-square=d4]').click()"); await sleep(900);
+await evalJs("document.querySelector('[data-square=d4]').click()"); await sleep(1400);
 check('learn guess correct advances + auto opponent reply', /Guessed d4/.test(await evalJs("document.getElementById('opStatus').textContent")||''),
   await evalJs("document.getElementById('opStatus').textContent"));
 
@@ -108,7 +108,7 @@ await evalJs("document.querySelector('[data-lesson-bot=beg-london-main]').click(
 await sleep(500);
 check('bot practice starts with stay-in-book goal', /Stay in book/.test(await evalJs("document.getElementById('opStatus').textContent")||''));
 const clickUci=async uci=>{ await evalJs(`document.querySelector('[data-square=${uci.slice(0,2)}]').click()`);
-  await sleep(200); await evalJs(`document.querySelector('[data-square=${uci.slice(2,4)}]').click()`); await sleep(900); };
+  await sleep(200); await evalJs(`document.querySelector('[data-square=${uci.slice(2,4)}]').click()`); await sleep(1400); };
 await clickUci('d2d4'); // bot: d5
 await clickUci('g1f3'); // bot: Nf6
 await clickUci('e2e4'); // deviation! book is Bf4
@@ -134,12 +134,88 @@ shot=await send('Page.captureScreenshot',{format:'png'});
 writeFileSync(join(root,'screenshots/today-desktop.png'),Buffer.from(shot.result.data,'base64'));
 await evalJs("document.querySelector('[data-tab=play]').click(); document.getElementById('btnNew').click()");
 await sleep(500);
-// play e2-e4 by clicking squares
+/* suggestions: default hints-only, top-3 always, arrows, preview, tap-to-play,
+   assisted marking, bot pacing + slide animation timing */
+check('suggestion defaults hints-only + bot speed normal, panel hidden', await evalJs(
+  "document.getElementById('suggestionSel').value==='hints'&&document.getElementById('botSpeedSel').value==='normal'&&document.getElementById('suggestions').classList.contains('hidden')"));
+const setPlayPref=(id,val)=>evalJs(`(()=>{const el=document.getElementById('${id}');el.value='${val}';el.dispatchEvent(new Event('change'));return el.value;})()`);
+const waitFor=async(expr,timeout=9000)=>{ const t0=Date.now();
+  while(Date.now()-t0<timeout){ if(await evalJs(expr)) return Date.now()-t0; await sleep(60); }
+  return -1; };
+await setPlayPref('suggestionSel','top3');
+check('top-3 suggestions appear with cards', await waitFor("document.querySelectorAll('.suggestionCard').length===3")>=0);
+check('suggestion cards show san/eval/rank label/line', await evalJs(
+  "(()=>{const c=[...document.querySelectorAll('.suggestionCard')];return c.length===3&&c.every(x=>/[+-]\\d|M\\d/.test(x.textContent)&&/Best|Book|Excellent|Good/.test(x.textContent)&&x.querySelector('.suggestionLine').textContent.length>2);})()"),
+  await evalJs("document.getElementById('suggestionList').textContent"));
+check('3 suggestion arrows on board', await evalJs("document.querySelectorAll('[data-suggestion-arrow]').length")===3);
+check('assisted badge shown in top-3 mode', await evalJs(
+  "!document.getElementById('suggestionAssisted').classList.contains('hidden')"));
+check('suggestion prefs persisted', await evalJs(
+  "(()=>{const p=JSON.parse(localStorage.getItem('ct:playPrefs')||'{}');return p.suggestions==='top3'&&p.botSpeed==='normal';})()"));
+await evalJs("window.scrollTo(0,0)"); await sleep(300);
+shot=await send('Page.captureScreenshot',{format:'png'});
+writeFileSync(join(root,'screenshots/suggestions-desktop.png'),Buffer.from(shot.result.data,'base64'));
+await evalJs("document.querySelectorAll('.suggestionCard')[1].click()"); await sleep(300);
+check('tap card previews line + dims other arrows', await evalJs(
+  "document.querySelectorAll('.suggestionCard')[1].classList.contains('preview')&&/Preview 2\\./.test(document.getElementById('suggestionStatus').textContent)&&[...document.querySelectorAll('[data-suggestion-arrow]')].some(a=>a.getAttribute('opacity')==='0.18')"),
+  await evalJs("document.getElementById('suggestionStatus').textContent"));
+const ratingBefore=await evalJs("(()=>{const st=JSON.parse(localStorage.getItem('ct:stats')||'{}');return st.estRating||900;})()");
+// tap Play on rank 1; bot reply must arrive after a human beat + slide, not instantly
+let sawFlying=false; const botT0=Date.now();
+await evalJs("document.querySelector('[data-play-suggestion]').click()");
+let botElapsed=-1;
+while(Date.now()-botT0<9000){
+  const st=await evalJs("(()=>({moves:document.getElementById('moveList').textContent.trim().split(/\\s+/).filter(Boolean).length,flying:document.querySelectorAll('.flyingPiece').length}))()");
+  if(st.flying) sawFlying=true;
+  if(st.moves>=2&&!st.flying){ botElapsed=Date.now()-botT0; break; }
+  await sleep(50);
+}
+check('play suggestion moves + bot replies after pacing beat', botElapsed>=550&&botElapsed<5000,'elapsed='+botElapsed+'ms');
+check('bot piece slide animation ran', sawFlying);
+check('bot delay target 400-900ms + anim 220ms (normal)', await evalJs(
+  "(()=>{const d=+document.body.dataset.lastBotDelayMs,a=+document.body.dataset.lastAnimMs;return d>=400&&d<=900&&a===220;})()"),
+  await evalJs("document.body.dataset.lastBotDelayMs+'/'+document.body.dataset.lastAnimMs"));
+check('suggestions refresh for next player turn', await waitFor("document.querySelectorAll('.suggestionCard').length===3")>=0);
+await evalJs("document.getElementById('btnResign').click()"); await sleep(300);
+check('assisted resign: result counts, rating unchanged', await evalJs(
+  `(()=>{const st=JSON.parse(localStorage.getItem('ct:stats')||'{}');
+    return st.assistedGames>=1&&st.losses>=1&&st.estRating===${ratingBefore}&&/Assisted game/.test(document.getElementById('gameStatus').textContent);})()`),
+  await evalJs("document.getElementById('gameStatus').textContent"));
+await setPlayPref('suggestionSel','hints');
+await evalJs("document.getElementById('btnNew').click()"); await sleep(600);
+check('hints-only hides suggestions until Hint', await evalJs(
+  "document.getElementById('suggestions').classList.contains('hidden')&&document.querySelectorAll('[data-suggestion-arrow]').length===0"));
+await evalJs("document.getElementById('btnHint').click()");
+check('hint reveals top 3 + arrows', await waitFor(
+  "document.querySelectorAll('.suggestionCard').length===3&&document.querySelectorAll('[data-suggestion-arrow]').length===3")>=0);
+await setPlayPref('suggestionSel','off');
+await sleep(300);
+check('off hides suggestions + arrows', await evalJs(
+  "document.getElementById('suggestions').classList.contains('hidden')&&document.querySelectorAll('[data-suggestion-arrow]').length===0"));
+await evalJs("document.getElementById('btnHint').click()"); await sleep(300);
+check('off: hint explains how to enable', /Suggestions are off/.test(await evalJs("document.getElementById('gameStatus').textContent")||''));
+await setPlayPref('suggestionSel','hints');
+await setPlayPref('botSpeedSel','fast');
+await evalJs("document.getElementById('btnNew').click()");
+await sleep(500);
+// play e2-e4 by clicking squares (fast bot speed)
 await evalJs("document.querySelector('[data-square=e2]').click()");
 await sleep(200);
 check('legal dots shown', await evalJs("document.querySelectorAll('.dot,.ring').length")>=2);
+const fastT0=Date.now();
 await evalJs("document.querySelector('[data-square=e4]').click()");
-await sleep(6000); // classify + AI reply + eval
+let fastElapsed=-1;
+while(Date.now()-fastT0<9000){
+  const st=await evalJs("(()=>({moves:document.getElementById('moveList').textContent.trim().split(/\\s+/).filter(Boolean).length,flying:document.querySelectorAll('.flyingPiece').length}))()");
+  if(st.moves>=2&&!st.flying){ fastElapsed=Date.now()-fastT0; break; }
+  await sleep(40);
+}
+check('fast bot speed replies quicker, still animated', fastElapsed>0&&fastElapsed<1400,'elapsed='+fastElapsed+'ms');
+check('fast delay <=300ms + anim 160ms', await evalJs(
+  "(()=>{const d=+document.body.dataset.lastBotDelayMs,a=+document.body.dataset.lastAnimMs;return d>0&&d<=300&&a===160;})()"),
+  await evalJs("document.body.dataset.lastBotDelayMs+'/'+document.body.dataset.lastAnimMs"));
+await setPlayPref('botSpeedSel','normal');
+await sleep(2500); // classify + eval settle
 const moves=await evalJs("document.getElementById('moveList').textContent");
 check('e4 played + engine replied', /e4/.test(moves||'') && (moves||'').trim().split(/\s+/).length>=2, moves);
 const cls=await evalJs("document.getElementById('lastClass').textContent");
@@ -149,6 +225,13 @@ const opName=await evalJs("document.getElementById('openingName').textContent");
 check('opening label generic, not a deep variation', !/Kieseritzky|Center Game/.test(opName||'') && /King's Pawn|Italian|Ruy|Ponziani|Petrov|Vienna|Scotch|Four Knights|Alekhine|Sicilian|French|Caro-Kann|Scandinavian|Pirc|Defense/.test(opName||''), opName);
 check('white pawn uses white glyph', await evalJs("document.querySelector('[data-square=a2] .piece').textContent")==='♙');
 check('black pawn uses black glyph', await evalJs("document.querySelector('[data-square=a7] .piece').textContent")==='♟');
+/* suggestions also live in analysis mode */
+await setPlayPref('suggestionSel','top3');
+await evalJs("document.getElementById('btnAnalysis').click()");
+check('top-3 suggestions in analysis mode', await waitFor(
+  "document.querySelectorAll('.suggestionCard').length===3&&/Analysis/.test(document.getElementById('suggestionStatus').textContent)")>=0);
+await evalJs("document.getElementById('btnAnalysis').click()");
+await setPlayPref('suggestionSel','hints'); await sleep(300);
 check('eval hidden in puzzles/progress, shown in play', await evalJs(`(()=>{const v=()=>document.getElementById('evalBar').style.visibility;
   document.querySelector('[data-tab=puzzles]').click(); const pz=v();
   document.querySelector('[data-tab=progress]').click(); const pr=v();
@@ -172,7 +255,7 @@ if(pzInfo){
     await sleep(350);
     // promotion dialog if present: pick queen (first button)
     await evalJs("(()=>{const p=document.getElementById('promo'); if(p&&!p.classList.contains('hidden')) p.querySelector('button').click();})()");
-    await sleep(900); // opponent reply
+    await sleep(1400); // opponent reply: pacing beat + slide
   }
   const pzStatus=await evalJs("document.getElementById('puzzleStatus').textContent");
   check('lichess puzzle solved by clicking solution', /Solved|Checkmate/.test(pzStatus||''), pzStatus);
