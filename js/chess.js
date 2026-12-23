@@ -894,6 +894,7 @@
    * {verbose:true}: array of move objects (with moveNumber, fenBefore,
    * fenAfter). Returned objects are copies.
    */
+  Chess.prototype.startFen = function () { return this._startFen; };
   Chess.prototype.history = function (options) {
     if (options && options.verbose) {
       return this._history.map(function (rec) {

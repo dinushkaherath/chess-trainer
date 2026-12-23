@@ -333,3 +333,11 @@ test('loadPgn failure leaves position unchanged', () => {
   assert.equal(c.fen(), before);
   assert.equal(c.loadPgn(42), false);
 });
+
+test('startFen remembers custom start for replay/review', () => {
+  const fen='r1bqkbnr/pppp1ppp/2n5/4p3/4P3/5N2/PPPP1PPP/RNBQKB1R w KQkq - 2 3';
+  const c=new Chess(fen); c.move('f1b5');
+  assert.equal(c.startFen(),fen);
+  const replay=new Chess(c.startFen()); assert.ok(replay.move(c.history()[0]));
+  assert.equal(replay.fen(),c.fen());
+});

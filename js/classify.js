@@ -52,7 +52,8 @@
     else if (loss <= 30 || winLoss <= 2) key = 'excellent';
     else if (loss <= 70 || winLoss <= 5) key = 'good';
     else if (loss <= 130 || winLoss <= 10) key = 'inaccuracy';
-    else if (loss <= 280 || winLoss <= 20) key = (before >= 350 && after < 150) ? 'miss' : 'mistake';
+    else if (before >= 350 && after < 150) key = 'miss'; // threw away a winning position
+    else if (loss <= 280 || winLoss <= 20) key = 'mistake';
     else key = 'blunder';
     return Object.assign({ key, cpLoss: Math.round(loss), winLoss: +winLoss.toFixed(1) }, LABELS[key]);
   }

@@ -47,3 +47,9 @@ test('full game vs engine level 1 terminates legally',()=>{
     assert.ok(r.bestmove); assert.ok(g.move(r.bestmove)); plies++; }
   assert.ok(plies>10);
 });
+
+test('classify: miss reachable when winning position thrown away', () => {
+  assert.equal(Classify.classify({cpBefore:500,cpAfter:100}).key,'miss');
+  assert.equal(Classify.classify({cpBefore:900,cpAfter:-200}).key,'miss');
+  assert.equal(Classify.classify({cpBefore:100,cpAfter:-100}).key,'mistake');
+});
