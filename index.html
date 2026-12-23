@@ -12,19 +12,23 @@
 <header>
   <h1>♞ Chess Trainer</h1>
   <nav id="tabs" role="tablist">
-    <button data-tab="play" class="active">Play</button>
+    <button data-tab="today" class="active">Today</button>
+    <button data-tab="play">Play</button>
     <button data-tab="openings">Openings</button>
     <button data-tab="puzzles">Puzzles</button>
+    <button data-tab="endgames">Endgames</button>
     <button data-tab="progress">Progress</button>
   </nav>
   <span id="engineStatus" class="muted">engine…</span>
 </header>
 <main>
   <section id="boardWrap">
-    <div id="evalBar" title="Evaluation"><div id="evalFill"></div><span id="evalText">0.0</span></div>
     <div id="boardCol">
       <div id="topBar" class="playerBar"></div>
-      <div id="board" aria-label="Chess board"></div>
+      <div id="boardRow">
+        <div id="evalBar" title="Evaluation"><div id="evalFill"></div><span id="evalText">0.0</span></div>
+        <div id="board" aria-label="Chess board"></div>
+      </div>
       <div id="bottomBar" class="playerBar"></div>
       <div id="boardControls">
         <button id="btnFlip" title="Flip board">⇅ Flip</button>
@@ -38,7 +42,25 @@
 
   <aside id="panel">
     <!-- PLAY -->
-    <div class="tabPage" id="page-play">
+    <div class="tabPage" id="page-today">
+      <h3 style="margin-top:0">📅 Today's training</h3>
+      <div id="coachTip" class="coach"></div>
+      <div class="row wrap">
+        <label>Daily goal
+          <select id="goalSel"><option value="10">10 min</option><option value="20">20 min</option><option value="30">30 min</option></select>
+        </label>
+        <span id="streakOut" class="muted"></span>
+      </div>
+      <div id="dailyPlan"></div>
+      <p id="planProgress" class="status"></p>
+      <h3>🎯 Focus for your level</h3>
+      <div id="curriculumOut" class="muted"></div>
+      <h3>📈 Weakness dashboard</h3>
+      <div id="weaknessOut" class="muted">Play and review games, solve puzzles, quiz openings — your error patterns will appear here.</div>
+    </div>
+
+    <!-- PLAY -->
+    <div class="tabPage hidden" id="page-play">
       <div class="row wrap">
         <label>Opponent
           <select id="levelSel"></select>
@@ -108,15 +130,28 @@
       <div class="row wrap">
         <button id="pzDaily" class="primary">📅 Daily puzzle</button>
         <button id="pzRandom">Random</button>
+        <label>Theme <select id="pzTheme"><option value="">All themes</option></select></label>
+        <span id="pzStreak" class="muted"></span>
         <button id="pzHint">💡 Hint</button>
         <button id="pzSolution">Show solution</button>
       </div>
       <p id="pzMeta" class="muted"></p>
     </div>
 
+    <!-- ENDGAMES -->
+    <div class="tabPage hidden" id="page-endgames">
+      <p class="status" id="egStatus">Pick an endgame — play it against the engine.</p>
+      <div id="egList"></div>
+      <p id="egLesson" class="muted"></p>
+      <div class="row wrap">
+        <button id="egHint">💡 Hint</button>
+        <button id="egRetry">↩ Retry position</button>
+      </div>
+    </div>
+
     <!-- PROGRESS -->
     <div class="tabPage hidden" id="page-progress">
-      <div id="statsOut"></div>
+      <div id="coachTip2" class="coach"></div><div id="statsOut"></div><h3>📈 Weakness dashboard</h3><div id="weaknessOut2" class="muted"></div>
       <h3>📓 Mistake notebook</h3>
       <div id="mistakes" class="muted">No mistakes recorded yet — play and review a game.</div>
       <div class="row wrap">
@@ -137,6 +172,7 @@
 <script src="js/classify.js"></script>
 <script src="js/openings-data.js"></script>
 <script src="js/puzzles-data.js"></script>
+<script src="js/training.js"></script>
 <script src="js/app.js"></script>
 </body>
 </html>

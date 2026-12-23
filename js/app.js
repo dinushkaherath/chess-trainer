@@ -4,6 +4,7 @@
 const $ = id => document.getElementById(id);
 const { Chess } = ChessCore;
 const GLYPH = { k:'♚', q:'♛', r:'♜', b:'♝', n:'♞', p:'♟' };
+const GLYPH_W = { k:'♔', q:'♕', r:'♖', b:'♗', n:'♘', p:'♙' };
 const VAL = { p:100, n:320, b:330, r:500, q:900, k:0 };
 const store = {
   get(k, d) { try { const v = localStorage.getItem('ct:' + k); return v ? JSON.parse(v) : d; } catch (e) { return d; } },
@@ -77,7 +78,7 @@ function render(){
     if(hintSq.includes(sq))d.classList.add('hintSq');
     if(checkSq===sq)d.classList.add('check');
     if(targets[sq]){ const s=document.createElement('span'); s.className=targets[sq].captured?'ring':'dot'; d.appendChild(s); }
-    if(cell){ const p=document.createElement('span'); p.className='piece '+cell.color; p.textContent=GLYPH[cell.type]; d.appendChild(p); }
+    if(cell){ const p=document.createElement('span'); p.className='piece '+cell.color; p.textContent=(cell.color==='w'?GLYPH_W:GLYPH)[cell.type]; d.appendChild(p); }
     if(f===files[0]){const c=document.createElement('span');c.className='coord rank';c.textContent=r;d.appendChild(c);}
     if(r===ranks[7]){const c=document.createElement('span');c.className='coord file';c.textContent=f;d.appendChild(c);}
     d.addEventListener('click',()=>onSquare(sq));
@@ -112,15 +113,36 @@ function renderMoves(){
   ol.scrollTop=ol.scrollHeight;
   updateOpeningName();
 }
+const GENERIC_OPENINGS=[
+  [['e4','e5'],'C20',"King's Pawn Opening"],[['e4','c5'],'B20','Sicilian Defense'],
+  [['e4','e6'],'C00','French Defense'],[['e4','c6'],'B10','Caro-Kann Defense'],
+  [['e4','d5'],'B01','Scandinavian Defense'],[['e4','d6'],'B07','Pirc Defense'],
+  [['e4','Nf6'],'B02','Alekhine Defense'],[['e4','Nc6'],'B00','Nimzowitsch Defense'],
+  [['e4','b6'],'B00','Owen Defense'],[['e4','g6'],'B06','Modern Defense'],
+  [['e4'],'B00',"King's Pawn Opening"],
+  [['d4','d5'],'D00',"Queen's Pawn Game"],[['d4','Nf6'],'A48','Indian Defense'],
+  [['d4','f5'],'A80','Dutch Defense'],[['d4'],'A40',"Queen's Pawn Game"],
+  [['c4'],'A10','English Opening'],[['Nf3'],'A04','Réti Opening'],
+  [['g3'],'A00','Hungarian Opening'],[['b3'],'A01','Larsen\'s Opening'],[['f4'],'A02','Bird Opening']
+];
 function openingForHistory(){
   const h=game.history().map(s=>s.replace(/[+#]$/,''));
+  if(!h.length) return null;
   let best=null;
   for(const op of OPENINGS_DATA){
     const m=op.moves.map(s=>s.replace(/[+#]$/,''));
-    const n=Math.min(m.length,h.length);
-    if(n>=2 && m.slice(0,n).every((x,i)=>x===h[i]) && (!best||n>best._n)) { best=op; best._n=n; }
+    if(m.length<=h.length && m.every((x,i)=>x===h[i])){
+      // deepest completed named line; prefer the plain family name on ties
+      if(!best || m.length>best._n ||
+         (m.length===best._n && !op.name.includes(':') && best.name.includes(':'))){
+        best={eco:op.eco,name:op.name,_n:m.length};
+      }
+    }
   }
-  return best;
+  if(best) return best;
+  for(const [moves,eco,name] of GENERIC_OPENINGS)
+    if(moves.length<=h.length && moves.every((x,i)=>x===h[i])) return {eco,name,_n:moves.length};
+  return null;
 }
 function isBookMove(plyIndex, san){
   const h=game.history().slice(0,plyIndex).map(s=>s.replace(/[+#]$/,''));
@@ -216,7 +238,7 @@ async function onSquare(sq){
 function choosePromotion(cand){
   const box=$('promo'); box.classList.remove('hidden'); box.innerHTML='';
   ['q','r','b','n'].forEach(p=>{
-    const b=document.createElement('button'); b.textContent=GLYPH[p];
+    const b=document.createElement('button'); b.textContent=(game.turn()==='w'?GLYPH_W:GLYPH)[p];
     b.onclick=async()=>{ box.classList.add('hidden'); const m=cand.find(x=>x.promotion===p); await doHumanMove(m.uci); };
     box.appendChild(b);
   });
@@ -488,6 +510,8 @@ function renderStats(){
 function switchTab(name){
   document.querySelectorAll('#tabs button').forEach(b=>b.classList.toggle('active',b.dataset.tab===name));
   ['play','openings','puzzles','progress'].forEach(t=>$('page-'+t).classList.toggle('hidden',t!==name));
+  // eval bar belongs to play/opening analysis; don't show a stale game eval in puzzles/progress
+  $('evalBar').style.visibility=(name==='puzzles'||name==='progress')?'hidden':'visible';
   if(name==='progress') renderStats();
   if(name==='openings'){ renderRepertoire(); renderDrills(); }
 }
