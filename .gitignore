@@ -1,2 +1,7 @@
 node_modules/
 .DS_Store
+# Raw Lichess puzzle database: streamed by data/build-puzzles.py, never committed
+lichess_db_puzzle.csv
+lichess_db_puzzle.csv.zst
+data/*.csv
+data/*.csv.zst

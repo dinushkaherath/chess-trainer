@@ -78,10 +78,79 @@ check('eval hidden in puzzles/progress, shown in play', await evalJs(`(()=>{cons
   document.querySelector('[data-tab=puzzles]').click(); const pz=v();
   document.querySelector('[data-tab=progress]').click(); const pr=v();
   document.querySelector('[data-tab=play]').click(); return pz==='hidden'&&pr==='hidden'&&v()==='visible';})()`));
+// Lichess puzzles: lazy-load, setup animation, solve by clicking solution moves
+await evalJs("document.querySelector('[data-tab=puzzles]').click(); document.getElementById('pzRandom').click()");
+await sleep(2500);
+check('lichess puzzles lazy-loaded', await evalJs("typeof PUZZLES_LICHESS!=='undefined' && PUZZLES_LICHESS.length>=6000"),
+  await evalJs("typeof PUZZLES_LICHESS!=='undefined'?String(PUZZLES_LICHESS.length):'missing'"));
+check('puzzle theme filter has lichess themes', await evalJs("document.querySelectorAll('#pzTheme option').length")>10);
+const pzInfo = await evalJs(`(()=>{const m=document.getElementById('pzMeta').textContent.match(/Lichess #(\\w+)/);
+  if(!m) return null; const pz=PUZZLES_LICHESS.find(p=>p.id===m[1]);
+  return pz?{id:pz.id,solution:pz.solution,rating:pz.rating,theme:pz.theme}:null;})()`);
+check('random puzzle is lichess, rating-adaptive-ish', !!pzInfo && Math.abs(pzInfo.rating-1000)<=700, JSON.stringify(pzInfo));
+if(pzInfo){
+  for(let i=0;i<pzInfo.solution.length;i+=2){
+    const uci=pzInfo.solution[i];
+    await evalJs(`document.querySelector('[data-square=${uci.slice(0,2)}]').click()`);
+    await sleep(250);
+    await evalJs(`document.querySelector('[data-square=${uci.slice(2,4)}]').click()`);
+    await sleep(350);
+    // promotion dialog if present: pick queen (first button)
+    await evalJs("(()=>{const p=document.getElementById('promo'); if(p&&!p.classList.contains('hidden')) p.querySelector('button').click();})()");
+    await sleep(900); // opponent reply
+  }
+  const pzStatus=await evalJs("document.getElementById('puzzleStatus').textContent");
+  check('lichess puzzle solved by clicking solution', /Solved|Checkmate/.test(pzStatus||''), pzStatus);
+  shot=await send('Page.captureScreenshot',{format:'png'});
+  writeFileSync(join(root,'screenshots/puzzle-lichess.png'),Buffer.from(shot.result.data,'base64'));
+}
+await evalJs("document.querySelector('[data-tab=play]').click()");
 const e4e5=await evalJs(`(()=>{document.getElementById('pgnBox').value='1. e4 e5';
   document.getElementById('btnLoadPgn').click();
   return document.getElementById('openingName').textContent;})()`);
 check("1.e4 e5 label is Kings Pawn Opening", /King's Pawn Opening/.test(e4e5||''), e4e5);
+/* appearance: themes + piece styles, persistence, promotion in selected style */
+const setAppearance=(theme,pieces)=>evalJs(`(()=>{const t=document.getElementById('themeSel'),p=document.getElementById('pieceSel');
+  t.value=${JSON.stringify(theme)}; t.dispatchEvent(new Event('change'));
+  p.value=${JSON.stringify(pieces)}; p.dispatchEvent(new Event('change')); return true;})()`);
+check('appearance defaults classic/outline + mini preview 64', await evalJs(
+  "document.documentElement.dataset.boardTheme==='classic'&&document.documentElement.dataset.pieceStyle==='outline'&&document.querySelectorAll('.miniSq').length===64"));
+check('square colours correct (a1 dark, h1/a8 light)', await evalJs(
+  "document.querySelector('[data-square=a1]').classList.contains('dark')&&document.querySelector('[data-square=h1]').classList.contains('light')&&document.querySelector('[data-square=a8]').classList.contains('light')"));
+await setAppearance('green','svg');
+check('green theme + svg pieces applied', await evalJs(
+  "document.documentElement.dataset.boardTheme==='green'&&document.querySelectorAll('#board .piece.svg svg').length===32&&document.querySelectorAll('#miniBoard .piece.svg svg').length===32"));
+check('appearance persisted to ct:appearance', await evalJs(
+  "(()=>{const a=JSON.parse(localStorage.getItem('ct:appearance')||'{}');return a.theme==='green'&&a.pieces==='svg';})()"));
+await squareCheck('desktop themed');
+await send('Page.navigate',{url:'file://'+join(root,'index.html')});
+await sleep(3000);
+check('appearance survives reload', await evalJs(
+  "document.documentElement.dataset.boardTheme==='green'&&document.documentElement.dataset.pieceStyle==='svg'&&document.getElementById('themeSel').value==='green'&&document.getElementById('pieceSel').value==='svg'&&document.querySelectorAll('#board .piece.svg svg').length===32"));
+await setAppearance('contrast','letters');
+check('contrast theme + letter chips', await evalJs(
+  "document.documentElement.dataset.boardTheme==='contrast'&&document.querySelector('[data-square=e1] .piece.letters').textContent==='K'&&document.querySelector('[data-square=d8] .piece.letters.b').textContent==='Q'"));
+// promotion dialog uses the selected (letters) style
+await evalJs(`(()=>{document.querySelector('[data-tab=play]').click();
+  document.getElementById('pgnBox').value='8/P7/8/8/8/8/k6K/8 w - - 0 1';
+  document.getElementById('btnLoadPgn').click();
+  document.querySelector('[data-square=a7]').click();
+  document.querySelector('[data-square=a8]').click(); return true;})()`);
+await sleep(300);
+check('promotion dialog in letters style', await evalJs(
+  "!document.getElementById('promo').classList.contains('hidden')&&[...document.querySelectorAll('#promo button .piece.letters')].map(e=>e.textContent).join('')==='QRBN'"));
+await evalJs("document.querySelector('#promo [data-promo=q]').click()");
+await sleep(300);
+check('promoted to letter queen on a8', await evalJs(
+  "document.querySelector('[data-square=a8] .piece.letters').textContent==='Q'"));
+for (const [theme,pieces] of [['blue','filled'],['slate','svg'],['marble','letters'],['wood','outline']]) {
+  await setAppearance(theme,pieces);
+  check('theme applies: '+theme+'/'+pieces, await evalJs(
+    `document.documentElement.dataset.boardTheme==='${theme}'&&document.documentElement.dataset.pieceStyle==='${pieces}'&&document.querySelectorAll('#board .piece').length>=3`));
+}
+await setAppearance('classic','outline');
+await evalJs(`(()=>{document.getElementById('pgnBox').value='1. e4 e5';
+  document.getElementById('btnLoadPgn').click(); return true;})()`);
 await sleep(1500);
 mkdirSync(join(root,'screenshots'),{recursive:true});
 shot=await send('Page.captureScreenshot',{format:'png'});
@@ -97,6 +166,18 @@ await evalJs("document.querySelector('[data-tab=play]').click()");
 await sleep(300);
 shot=await send('Page.captureScreenshot',{format:'png'});
 writeFileSync(join(root,'screenshots/mobile.png'),Buffer.from(shot.result.data,'base64'));
+/* mobile screenshots of sample theme/piece combos (starting position) */
+await evalJs("document.getElementById('btnNew').click()");
+await sleep(400);
+for (const [theme,pieces] of [['classic','outline'],['green','svg'],['blue','filled'],
+    ['slate','letters'],['marble','svg'],['wood','filled'],['contrast','letters']]) {
+  await setAppearance(theme,pieces);
+  await sleep(250);
+  shot=await send('Page.captureScreenshot',{format:'png'});
+  writeFileSync(join(root,'screenshots/theme-'+theme+'-'+pieces+'.png'),Buffer.from(shot.result.data,'base64'));
+}
+await squareCheck('mobile themed');
+await setAppearance('classic','outline');
 check('no console errors', errors.length===0, errors.join(' | '));
 proc.kill();
 console.log(failures? failures+' FAILURES':'ALL PASS');

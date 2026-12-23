@@ -24,6 +24,70 @@ function srsAdd(key,label,kind,ref,good){
   cur.label=label; cur.kind=kind; cur.ref=ref; srs[key]=cur; saveAll();
 }
 
+/* ---------- appearance: board themes + piece styles ---------- */
+const BOARD_THEMES=['classic','green','blue','slate','marble','wood','contrast'];
+const PIECE_STYLES=['outline','filled','svg','letters'];
+const PIECE_NAME={k:'king',q:'queen',r:'rook',b:'bishop',n:'knight',p:'pawn'};
+let appearance=(()=>{ const a=store.get('appearance',{})||{};
+  return { theme:BOARD_THEMES.includes(a.theme)?a.theme:'classic',
+           pieces:PIECE_STYLES.includes(a.pieces)?a.pieces:'outline' }; })();
+/* Original geometric SVG pieces (drawn for this app, MIT — no cburnett/lichess
+   artwork). Classes: pf = filled body, pd = detail stroke, pdf = detail fill;
+   colours come from CSS vars so themes can adapt the outline. */
+const SVG_PIECES={
+  k:'<path class="pf" d="M46 6h8v8h8v8h-8v8h-8v-8h-8v-8h8Z"/>'+
+    '<path class="pf" d="M26 86 30 48c3-10 11-15 20-15s17 5 20 15l4 38Z"/>'+
+    '<circle class="pdf" cx="50" cy="56" r="4.5"/><path class="pd" d="M29 72h42"/>',
+  q:'<circle class="pf" cx="25" cy="32" r="5"/><circle class="pf" cx="50" cy="14" r="5.5"/><circle class="pf" cx="75" cy="32" r="5"/>'+
+    '<path class="pf" d="M21 68 25 38l12 13L50 20l13 31 12-13 4 30Z"/>'+
+    '<circle class="pdf" cx="50" cy="57" r="4.5"/><path class="pf" d="M27 74h46l4 12H23Z"/>',
+  r:'<path class="pf" d="M28 18h11v9h7v-9h8v9h7v-9h11v24l-6 5v27l6 4v8H28v-8l6-4V47l-6-5Z"/>'+
+    '<path class="pd" d="M35 58h30M35 68h30"/>',
+  b:'<circle class="pf" cx="50" cy="11" r="5.5"/>'+
+    '<path class="pf" d="M50 16c11 13 17 23 17 35 0 12-8 20-17 20s-17-8-17-20c0-12 6-22 17-35Z"/>'+
+    '<path class="pd" d="M41 59 59 39"/><path class="pf" d="M32 76h36l4 10H28Z"/>',
+  n:'<path class="pf" d="M32 86V65L23 54l5-15 11-15 4-11 9 9 13 5 6 18-7 17 7 10v14Z"/>'+
+    '<circle class="pdf" cx="42" cy="36" r="3.2"/><path class="pd" d="M27 48l11 3M59 31l3 23M32 76h39"/>',
+  p:'<circle class="pf" cx="50" cy="32" r="13"/>'+
+    '<path class="pf" d="M37 78c0-15 5-24 13-28 8 4 13 13 13 28Z"/>'+
+    '<path class="pd" d="M38 68h24"/><path class="pf" d="M29 80h42v7H29Z"/>'
+};
+function pieceEl(type,color){
+  const p=document.createElement('span');
+  p.className='piece '+color+(appearance.pieces==='svg'?' svg':appearance.pieces==='letters'?' letters':'');
+  p.dataset.piece=color+type;
+  p.setAttribute('aria-label',(color==='w'?'white ':'black ')+PIECE_NAME[type]);
+  if(appearance.pieces==='svg')
+    p.innerHTML='<svg viewBox="0 0 100 100" aria-hidden="true" focusable="false">'+SVG_PIECES[type]+'</svg>';
+  else if(appearance.pieces==='letters') p.textContent=type.toUpperCase();
+  else if(appearance.pieces==='filled') p.textContent=GLYPH[type];
+  else p.textContent=(color==='w'?GLYPH_W:GLYPH)[type];
+  return p;
+}
+function renderMiniBoard(){
+  const el=$('miniBoard'); if(!el) return; el.innerHTML='';
+  const rows=['rnbqkbnr','pppppppp','........','........','........','........','PPPPPPPP','RNBQKBNR'];
+  rows.forEach((row,r)=>{ [...row].forEach((ch,f)=>{
+    const d=document.createElement('div');
+    d.className='miniSq '+(((f+r)%2===0)?'light':'dark');
+    if(ch!=='.') d.appendChild(pieceEl(ch.toLowerCase(),ch===ch.toUpperCase()?'w':'b'));
+    if(f===0){const c=document.createElement('span');c.className='coord rank';c.textContent=8-r;d.appendChild(c);}
+    if(r===7){const c=document.createElement('span');c.className='coord file';c.textContent='abcdefgh'[f];d.appendChild(c);}
+    el.appendChild(d);
+  }); });
+}
+function applyAppearance(save){
+  document.documentElement.dataset.boardTheme=appearance.theme;
+  document.documentElement.dataset.pieceStyle=appearance.pieces;
+  if($('themeSel')) $('themeSel').value=appearance.theme;
+  if($('pieceSel')) $('pieceSel').value=appearance.pieces;
+  if(save) store.set('appearance',appearance);   // localStorage key: ct:appearance
+  renderMiniBoard();
+}
+if($('themeSel')) $('themeSel').onchange=()=>{ appearance.theme=$('themeSel').value; applyAppearance(true); render(); };
+if($('pieceSel')) $('pieceSel').onchange=()=>{ appearance.pieces=$('pieceSel').value; applyAppearance(true); render(); };
+applyAppearance(false);
+
 /* ---------- engine (worker with main-thread fallback) ---------- */
 let worker=null, workerOk=false, msgId=0; const pending={};
 try {
@@ -75,14 +139,14 @@ function render(){
   for(const r of ranks) for(const f of files){
     const sq=f+r, cell=board[8-r][f.charCodeAt(0)-97];
     const d=document.createElement('div');
-    d.className='sq '+(((f.charCodeAt(0)-97)+r)%2?'light':'dark');
+    d.className='sq '+(((f.charCodeAt(0)-97)+r)%2===0?'light':'dark'); // a8/h1 light, a1 dark
     d.dataset.square=sq;
     if(selected===sq)d.classList.add('sel');
     if(lastMove&&(lastMove.from===sq||lastMove.to===sq))d.classList.add('last');
     if(hintSq.includes(sq))d.classList.add('hintSq');
     if(checkSq===sq)d.classList.add('check');
     if(targets[sq]){ const s=document.createElement('span'); s.className=targets[sq].captured?'ring':'dot'; d.appendChild(s); }
-    if(cell){ const p=document.createElement('span'); p.className='piece '+cell.color; p.textContent=(cell.color==='w'?GLYPH_W:GLYPH)[cell.type]; d.appendChild(p); }
+    if(cell) d.appendChild(pieceEl(cell.type,cell.color));
     if(f===files[0]){const c=document.createElement('span');c.className='coord rank';c.textContent=r;d.appendChild(c);}
     if(r===ranks[7]){const c=document.createElement('span');c.className='coord file';c.textContent=f;d.appendChild(c);}
     d.addEventListener('click',()=>onSquare(sq));
@@ -218,7 +282,7 @@ function showClassification(c, san){
 /* ---------- play flow ---------- */
 function humanTurn(){
   if(mode==='quiz') return openingCtx && game.turn()===openingCtx.quizColor;
-  if(mode==='puzzle') return !!puzzleCtx;
+  if(mode==='puzzle') return !!puzzleCtx && puzzleCtx.ready!==false;
   if(mode==='endgame') return !!endgameCtx && game.turn()===endgameCtx.player;
   if(mode==='learn') return false;
   if(analysisMode) return true;
@@ -243,7 +307,9 @@ async function onSquare(sq){
 function choosePromotion(cand){
   const box=$('promo'); box.classList.remove('hidden'); box.innerHTML='';
   ['q','r','b','n'].forEach(p=>{
-    const b=document.createElement('button'); b.textContent=(game.turn()==='w'?GLYPH_W:GLYPH)[p];
+    const b=document.createElement('button'); b.dataset.promo=p;
+    b.setAttribute('aria-label','Promote to '+PIECE_NAME[p]);
+    b.appendChild(pieceEl(p,game.turn()));
     b.onclick=async()=>{ box.classList.add('hidden'); const m=cand.find(x=>x.promotion===p); await doHumanMove(m.uci); };
     box.appendChild(b);
   });
@@ -467,13 +533,53 @@ function renderDrills(){
 }
 
 /* ---------- puzzles ---------- */
+// 24 curated puzzles load with the app; 8,000 Lichess (CC0) puzzles lazy-load
+// on first use so first paint stays light. Offline: service worker caches it.
+let lichessPuzzles=null, lichessLoading=null;
+function allPuzzles(){ return lichessPuzzles ? PUZZLES_DATA.concat(lichessPuzzles) : PUZZLES_DATA; }
+function loadLichessPuzzles(){
+  if(lichessPuzzles) return Promise.resolve(lichessPuzzles);
+  if(typeof PUZZLES_LICHESS!=='undefined'){ lichessPuzzles=PUZZLES_LICHESS; return Promise.resolve(lichessPuzzles); }
+  if(!lichessLoading){
+    $('puzzleStatus').textContent='Loading 8,000 Lichess puzzles…';
+    lichessLoading=new Promise((resolve,reject)=>{
+      const s=document.createElement('script'); s.src='js/puzzles-lichess.js';
+      s.onload=()=>{ lichessPuzzles=(typeof PUZZLES_LICHESS!=='undefined')?PUZZLES_LICHESS:[];
+        populatePuzzleThemes(); resolve(lichessPuzzles); };
+      s.onerror=()=>{ lichessLoading=null; reject(new Error('puzzle load failed')); };
+      document.head.appendChild(s);
+    });
+  }
+  return lichessLoading;
+}
+function pickPuzzle(pool){
+  // rating-adaptive: prefer puzzles near your puzzle rating (±200, widening)
+  if(!pool.length) return null;
+  const target=stats.puzzleRating||1000;
+  for(const band of [200,350,600,1e9]){
+    const near=pool.filter(pz=>Math.abs(pz.rating-target)<=band);
+    if(near.length>=5||band>1e8) return near[Math.floor(Math.random()*near.length)];
+  }
+  return pool[Math.floor(Math.random()*pool.length)];
+}
 function startPuzzle(pz){
-  mode='puzzle'; puzzleCtx={pz,step:0};
-  game=new Chess(pz.fen); classifications={}; viewPly=null; lastMove=null;
-  orientation=game.turn();
-  $('puzzleStatus').textContent=(game.turn()==='w'?'White':'Black')+' to move — find the tactic.';
-  $('pzMeta').textContent='Theme: '+pz.theme+' · rating ~'+pz.rating;
-  render();
+  mode='puzzle'; puzzleCtx={pz,step:0,ready:!pz.setup};
+  classifications={}; viewPly=null; lastMove=null; selected=null; legalCache=[];
+  $('pzMeta').textContent='Theme: '+pz.theme+' · rating ~'+pz.rating+(pz.themes?' · Lichess #'+pz.id:'');
+  if(pz.setup&&pz.fenBeforeSetup){
+    // animate opponent's setup move, then player to move
+    game=new Chess(pz.fenBeforeSetup); orientation=game.turn()==='w'?'b':'w';
+    $('puzzleStatus').textContent='Opponent just played…';
+    render();
+    setTimeout(()=>{ if(!puzzleCtx||puzzleCtx.pz!==pz) return;
+      lastMove=game.move(pz.setup); puzzleCtx.ready=true; render();
+      $('puzzleStatus').textContent=(game.turn()==='w'?'White':'Black')+' to move — find the tactic.';
+    },650);
+  } else {
+    game=new Chess(pz.fen); orientation=game.turn();
+    $('puzzleStatus').textContent=(game.turn()==='w'?'White':'Black')+' to move — find the tactic.';
+    render();
+  }
 }
 async function puzzleMove(uci){
   const pz=puzzleCtx.pz, expected=pz.solution[puzzleCtx.step];
@@ -481,7 +587,7 @@ async function puzzleMove(uci){
     lastMove=game.move(uci); puzzleCtx.step++; render();
     if(puzzleCtx.step>=pz.solution.length){
       $('puzzleStatus').textContent='🎉 Solved! '+pz.theme+'.';
-      stats.puzzlesSolved++; stats.puzzleRating+=10; puzzleSolvedHook(pz); saveAll(); renderStats(); puzzleCtx=null;
+      stats.puzzlesSolved++; stats.puzzleRating=Math.round(stats.puzzleRating+16*(1-1/(1+Math.pow(10,(pz.rating-stats.puzzleRating)/400)))); puzzleSolvedHook(pz); saveAll(); renderStats(); puzzleCtx=null;
     } else {
       $('puzzleStatus').textContent='✅ Correct — opponent replies…';
       setTimeout(()=>{ lastMove=game.move(pz.solution[puzzleCtx.step++]); render();
@@ -493,7 +599,7 @@ async function puzzleMove(uci){
     const mv=game.move(uci); if(!mv) return;
     if(game.isCheckmate()){ lastMove=mv; render(); $('puzzleStatus').textContent='🎉 Checkmate — solved!'; stats.puzzlesSolved++; puzzleSolvedHook(pz); saveAll(); puzzleCtx=null; return; }
     game.undo();
-    stats.puzzleRating=Math.max(400,stats.puzzleRating-8); puzzleStreak=0; ChessTraining.recordWeak(weak,{theme:ChessTraining.themeKey(pz.theme),bad:true}); saveAll(); renderPuzzleStreak();
+    stats.puzzleRating=Math.max(400,Math.round(stats.puzzleRating-16/(1+Math.pow(10,(pz.rating-stats.puzzleRating)/400)))); puzzleStreak=0; ChessTraining.recordWeak(weak,{theme:ChessTraining.themeKey(pz.theme),bad:true}); saveAll(); renderPuzzleStreak();
     $('puzzleStatus').textContent='❌ Not it. Hint: '+pz.hint;
     render();
   }
@@ -737,13 +843,32 @@ $('opSave').onclick=()=>{ if(selectedOpening&&!repertoire.includes(selectedOpeni
 $('opPrev').onclick=()=>learnStep(-1);
 $('opNext').onclick=()=>learnStep(1);
 $('opExit').onclick=()=>{ mode='play'; openingCtx=null; newGame(); };
-$('pzDaily').onclick=()=>{ const d=new Date(); const idx=(d.getFullYear()*372+d.getMonth()*31+d.getDate())%PUZZLES_DATA.length; startPuzzle(PUZZLES_DATA[idx]); };
-ChessTraining.puzzleThemes(PUZZLES_DATA).forEach(t=>{ const o=document.createElement('option'); o.value=t.theme; o.textContent=t.theme+' ('+t.count+')'; $('pzTheme').appendChild(o); });
-$('pzRandom').onclick=()=>{ const th=$('pzTheme').value;
-  const pool=th?PUZZLES_DATA.filter(pz=>ChessTraining.themeKey(pz.theme)===th):PUZZLES_DATA;
-  startPuzzle(pool[Math.floor(Math.random()*pool.length)]); };
-$('pzHint').onclick=()=>{ if(puzzleCtx) $('puzzleStatus').textContent='💡 '+puzzleCtx.pz.hint; };
-$('pzSolution').onclick=()=>{ if(puzzleCtx) $('puzzleStatus').textContent='Solution: '+puzzleCtx.pz.solution.join(' '); };
+function populatePuzzleThemes(){
+  const sel=$('pzTheme'), cur=sel.value;
+  sel.innerHTML='<option value="">All themes</option>';
+  ChessTraining.puzzleThemes(allPuzzles()).forEach(t=>{ const o=document.createElement('option');
+    o.value=t.theme; o.textContent=t.theme+' ('+t.count+')'; sel.appendChild(o); });
+  sel.value=cur;
+}
+$('pzDaily').onclick=async()=>{ await loadLichessPuzzles().catch(()=>{});
+  const pool=allPuzzles(), d=new Date();
+  // deterministic daily, biased near your puzzle rating: sort pool by rating
+  // distance bucket then pick by date within the nearest 200
+  const near=pool.slice().sort((a,b)=>Math.abs(a.rating-stats.puzzleRating)-Math.abs(b.rating-stats.puzzleRating)).slice(0,200);
+  const idx=(d.getFullYear()*372+d.getMonth()*31+d.getDate())%near.length;
+  startPuzzle(near[idx]); };
+populatePuzzleThemes();
+$('pzRandom').onclick=async()=>{ await loadLichessPuzzles().catch(()=>{});
+  const th=$('pzTheme').value;
+  const pool=th?allPuzzles().filter(pz=>ChessTraining.themeKey(pz.theme)===th):allPuzzles();
+  const pz=pickPuzzle(pool); if(pz) startPuzzle(pz); };
+$('pzHint').onclick=()=>{ if(puzzleCtx){ const pz=puzzleCtx.pz;
+  const first=pz.solution[puzzleCtx.step];
+  $('puzzleStatus').textContent='💡 '+(pz.hint||'Look for forcing moves.')+(first?' First move starts from '+first.slice(0,2)+'.':''); } };
+$('pzSolution').onclick=()=>{ if(puzzleCtx){ const pz=puzzleCtx.pz;
+  const g=new Chess(pz.fen), sans=[];
+  for(const uci of pz.solution){ const mv=g.move(uci); sans.push(mv?mv.san:uci); }
+  $('puzzleStatus').textContent='Solution: '+sans.join(' '); } };
 $('btnExportData').onclick=()=>{
   const blob=new Blob([JSON.stringify({stats,mistakes,repertoire,srs,weak,daily},null,2)],{type:'application/json'});
   const a=document.createElement('a'); a.href=URL.createObjectURL(blob); a.download='chess-trainer-data.json'; a.click();

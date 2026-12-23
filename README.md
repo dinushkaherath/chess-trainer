@@ -25,8 +25,10 @@ until they stick.
   mistake to **retry the position** and find the better move.
 - **Mistake notebook + drills** — your mistakes/blunders are saved and
   resurface as retry drills (SM-2-style scheduling).
-- **Puzzles** — daily + random tactics (mate, fork, pin, skewer, back rank,
-  smothered mate…), hints, puzzle rating.
+- **Puzzles** — **8,024 tactics**: 24 curated + 8,000 from the Lichess
+  puzzle database (CC0), rating-adaptive selection near your puzzle rating,
+  theme filter (fork, pin, deflection, sacrifice, endgame…), daily puzzle,
+  opponent setup-move animation, hints, Elo-style puzzle rating.
 - **Today — daily training plan** — goal minutes (10/20/30), plan
   (puzzles → opening drill → mistake retry → endgame → game+review),
   streak, and a **coach** that picks your next drill from your actual
@@ -47,6 +49,17 @@ until they stick.
 - **Offline & private** — no account, no tracking, no network at runtime.
   Service worker caches the app after first load; progress lives in
   localStorage only.
+- **Board & piece appearance** — pick on the Today tab, with a live
+  mini-board preview; saved in localStorage (`ct:appearance`) and applied
+  everywhere, including the promotion picker. Coordinates, move dots/rings
+  and selection/last-move/hint/check highlights adapt per theme.
+  - Board themes: Classic brown (default), Green, Blue, Dark slate,
+    Marble and Wood (pure CSS gradients, no images), High contrast.
+  - Piece styles: Unicode outline (default), Unicode filled, SVG
+    geometric, and Letters (K Q R B N P on colour chips). The SVG set is
+    original geometric artwork drawn in `js/app.js` for this app (MIT) —
+    no cburnett/lichess piece artwork is bundled, so no extra licence
+    applies.
 
 ## Run it
 
@@ -78,6 +91,8 @@ Deploy: push to GitHub and enable **Settings → Pages → Deploy from branch**
 | `js/classify.js` | Move classification + accuracy |
 | `js/openings-data.js` | 433 opening lines (see data notes) |
 | `js/puzzles-data.js` | 24 curated tactical puzzles |
+| `js/puzzles-lichess.js` | 8,000 Lichess puzzles (CC0, lazy-loaded, offline-cached) |
+| `data/build-puzzles.py` | Regenerates puzzle subset from Lichess DB |
 | `js/training.js` | Daily plan, weakness tracking, coach, endgames, explanations |
 | `docs/LEARNING-AUDIT.md` | Honest audit vs chess.com/lichess + roadmap |
 | `js/app.js` | UI: board, play/openings/puzzles/progress, review, SRS drills |
@@ -101,14 +116,13 @@ separately-licensed engine worker; the UCI-style search API in
   [lichess-org/chess-openings](https://github.com/lichess-org/chess-openings),
   **CC0** (public domain). Family grouping and "ideas" text are original.
   See `data/README-openings.md`.
-- Puzzles: original hand-constructed positions, verified legal/mating.
-  The [Lichess puzzle database](https://database.lichess.org/#puzzles) is CC0
-  and can be imported at scale into the same `{fen, solution, theme, rating,
-  hint}` shape.
+- Puzzles: 24 original hand-constructed positions plus 8,000 selected from
+  the [Lichess puzzle database](https://database.lichess.org/#puzzles),
+  **CC0** (public domain). Selection rules in `data/README-puzzles.md`;
+  every solution verified legal in tests.
 
 ## Roadmap ideas
 
-- Import a Lichess puzzle subset (CC0) for thousands of puzzles
 - Optional Stockfish WASM worker (separately licensed) for deeper analysis
 - Clock modes + time-trouble weakness, opening explorer stats, username import (lichess/chess.com), blunder-guard mode
 - Drag-and-drop pieces (click-to-move works everywhere today)

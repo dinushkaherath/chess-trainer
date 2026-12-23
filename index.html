@@ -57,6 +57,32 @@
       <div id="curriculumOut" class="muted"></div>
       <h3>📈 Weakness dashboard</h3>
       <div id="weaknessOut" class="muted">Play and review games, solve puzzles, quiz openings — your error patterns will appear here.</div>
+      <h3>🎨 Board &amp; pieces</h3>
+      <div class="appearance">
+        <div>
+          <label>Board theme
+            <select id="themeSel">
+              <option value="classic">Classic brown</option>
+              <option value="green">Green</option>
+              <option value="blue">Blue</option>
+              <option value="slate">Dark slate</option>
+              <option value="marble">Marble</option>
+              <option value="wood">Wood</option>
+              <option value="contrast">High contrast</option>
+            </select>
+          </label>
+          <label>Piece style
+            <select id="pieceSel">
+              <option value="outline">Unicode outline</option>
+              <option value="filled">Unicode filled</option>
+              <option value="svg">SVG geometric</option>
+              <option value="letters">Letters</option>
+            </select>
+          </label>
+          <p class="muted small">Preview updates live; your choice is saved on this device.</p>
+        </div>
+        <div id="miniBoard" role="img" aria-label="Board and piece style preview"></div>
+      </div>
     </div>
 
     <!-- PLAY -->
@@ -126,7 +152,7 @@
 
     <!-- PUZZLES -->
     <div class="tabPage hidden" id="page-puzzles">
-      <p class="status" id="puzzleStatus">Daily puzzle</p>
+      <p class="status" id="puzzleStatus">8,024 puzzles — rating-adaptive, themed. Daily or Random to start.</p>
       <div class="row wrap">
         <button id="pzDaily" class="primary">📅 Daily puzzle</button>
         <button id="pzRandom">Random</button>
@@ -164,7 +190,7 @@
 </main>
 <div id="promo" class="hidden" role="dialog" aria-label="Choose promotion piece"></div>
 <footer class="muted small">
-  Open source (MIT app). Openings data: lichess chess-openings (CC0). Engine: original clean-room JS engine in this repo — no Stockfish/GPL code.
+  Open source (MIT app). Openings + 8,000 puzzles: lichess data (CC0). Engine: original clean-room JS engine in this repo — no Stockfish/GPL code.
   <a href="README.md">README</a> · <a href="LICENSE">License</a>
 </footer>
 <script src="js/chess.js"></script>

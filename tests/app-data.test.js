@@ -15,6 +15,22 @@ test('all puzzle solutions are legal',()=>{
     for(const uci of pz.solution) assert.ok(g.move(uci), pz.id+' illegal '+uci);
   }
 });
+test('lichess puzzle subset: thousands, balanced, all solutions legal',()=>{
+  const L=require('../js/puzzles-lichess.js');
+  assert.ok(L.length>=6000, 'count '+L.length);
+  const ratings=L.map(p=>p.rating);
+  assert.ok(Math.min(...ratings)<700 && Math.max(...ratings)>2400);
+  const themes=new Set(L.map(p=>p.theme));
+  assert.ok(themes.size>=20, 'themes '+themes.size);
+  for(const pz of L){
+    // setup move from fenBeforeSetup must reach fen, then solution legal
+    const g0=new Chess(pz.fenBeforeSetup);
+    assert.ok(g0.move(pz.setup), pz.id+' setup illegal');
+    assert.equal(g0.fen().split(' ').slice(0,4).join(' '), pz.fen.split(' ').slice(0,4).join(' '), pz.id+' fen mismatch');
+    const g=new Chess(pz.fen);
+    for(const uci of pz.solution) assert.ok(g.move(uci), pz.id+' illegal '+uci);
+  }
+});
 test('classification labels',()=>{
   assert.equal(Classify.classify({cpBefore:50,cpAfter:45,isBest:true,sacrificeCp:500}).key,'brilliant');
   assert.equal(Classify.classify({cpBefore:0,cpAfter:-5,isBest:true,onlyMoveGapCp:400}).key,'great');

@@ -276,7 +276,18 @@
     if (t.includes('back-rank') || t.includes('back rank')) return 'back rank';
     if (t.includes('smothered')) return 'smothered mate';
     if (t.includes('discovered')) return 'discovered attack';
+    if (t.includes('deflection')) return 'deflection';
+    if (t.includes('decoy') || t.includes('attraction')) return 'decoy / attraction';
+    if (t.includes('sacrifice')) return 'sacrifice';
+    if (t.includes('hanging')) return 'hanging piece';
+    if (t.includes('capturing the defender') || t.includes('clearance') || t.includes('interference')) return 'capturing the defender';
+    if (t.includes('quiet')) return 'quiet move';
+    if (t.includes('advanced pawn') || t.includes('promotion') || t.includes('underpromotion')) return 'advanced pawn';
+    if (t.includes('endgame')) return 'endgame';
     if (t.includes('mate')) return 'mate patterns';
+    if (t.includes('attack')) return 'attack';
+    if (t.includes('opening')) return 'opening';
+    if (t.includes('middlegame')) return 'middlegame';
     return t || 'tactics';
   }
 
