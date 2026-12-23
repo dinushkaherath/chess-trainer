@@ -79,19 +79,19 @@ test('quiz gate, mastery, review scheduling, next lesson', () => {
   assert.ok(!C.isMastered(progress, lessons[0].lesson.id));
   assert.ok(!C.lessonUnlocked(progress, course, lessons[1].lesson.id));
   assert.equal(C.nextLesson(progress, course, t0).lesson.id, lessons[0].lesson.id);
-  // pass: masters, unlocks next, review in 1 day then 3
+  // pass: masters, unlocks next, review ladder 4h then 1 day (MoveTrainer-style)
   res = C.recordQuiz(progress, lessons[0].lesson.id, 1, t0);
   progress = res.progress;
   assert.equal(res.passed, true);
   assert.ok(C.isMastered(progress, lessons[0].lesson.id));
   assert.ok(C.lessonUnlocked(progress, course, lessons[1].lesson.id));
-  assert.equal(res.state.dueAt, t0 + 864e5);
+  assert.equal(res.state.dueAt, t0 + 4*3600e3);
   assert.equal(C.nextLesson(progress, course, t0).lesson.id, lessons[1].lesson.id);
   const dueNext = C.nextLesson(progress, course, t0 + 864e5);
   assert.equal(dueNext.lesson.id, lessons[0].lesson.id, 'review due comes first');
   assert.equal(dueNext.review, true);
   res = C.recordQuiz(progress, lessons[0].lesson.id, 0, t0 + 864e5);
-  assert.equal(res.state.intervalDays, 3, 'second pass schedules 3 days');
+  assert.equal(res.state.intervalDays, 1, 'second pass schedules 1 day');
   const pr = C.courseProgress(progress, course);
   assert.equal(pr.mastered, 1);
   assert.equal(pr.total, lessons.length);

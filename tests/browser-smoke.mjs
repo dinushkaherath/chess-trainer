@@ -93,8 +93,44 @@ check('quiz gate unlocks next lesson', await evalJs("document.querySelector('[da
 check('course progress persisted', await evalJs(
   "(()=>{const c=JSON.parse(localStorage.getItem('ct:courses')||'{}');const l=c.lessons&&c.lessons['beg-london-main'];return !!(l&&l.masteredAt&&l.dueAt>Date.now());})()"));
 
-await evalJs("document.querySelector('[data-tab=today]').click()");
+
+/* learn guess-before-reveal (active recall) */
+await evalJs("document.querySelector('[data-lesson-learn=beg-london-main]').click()");
+await sleep(400);
+await evalJs("document.querySelector('[data-square=d2]').click()"); await sleep(200);
+await evalJs("document.querySelector('[data-square=d4]').click()"); await sleep(900);
+check('learn guess correct advances + auto opponent reply', /Guessed d4/.test(await evalJs("document.getElementById('opStatus').textContent")||''),
+  await evalJs("document.getElementById('opStatus').textContent"));
+
+/* play opening vs bot: stay in book, deviation feedback, retry, score */
+await evalJs("Math.random=()=>0.99"); // deterministic: bot plays main line
+await evalJs("document.querySelector('[data-lesson-bot=beg-london-main]').click()");
+await sleep(500);
+check('bot practice starts with stay-in-book goal', /Stay in book/.test(await evalJs("document.getElementById('opStatus').textContent")||''));
+const clickUci=async uci=>{ await evalJs(`document.querySelector('[data-square=${uci.slice(0,2)}]').click()`);
+  await sleep(200); await evalJs(`document.querySelector('[data-square=${uci.slice(2,4)}]').click()`); await sleep(900); };
+await clickUci('d2d4'); // bot: d5
+await clickUci('g1f3'); // bot: Nf6
+await clickUci('e2e4'); // deviation! book is Bf4
+const devStatus=await evalJs("document.getElementById('opStatus').textContent");
+check('bot deviation feedback names book move + why', /Deviation on 3\. e4/.test(devStatus||'') && /Bf4/.test(devStatus||''), devStatus);
+check('deviation retry/continue/finish actions shown', await evalJs(
+  "!!document.getElementById('botRetry')&&!!document.getElementById('botContinue')&&!!document.getElementById('botFinish')"));
+await evalJs("document.getElementById('botRetry').click()"); await sleep(300);
+await clickUci('c1f4'); // book move, bot: c5
+check('retry then book move accepted, adherence tracked', /Adherence/.test(await evalJs("document.getElementById('opStatus').textContent")||''),
+  await evalJs("document.getElementById('opStatus').textContent"));
+await clickUci('b1c3'); // deviation again (book e3), then finish
+await evalJs("document.getElementById('botFinish').click()"); await sleep(400);
+const finStatus=await evalJs("document.getElementById('opStatus').textContent");
+check('bot session scored with adherence + deviations', /finished/.test(finStatus||'') && /adherence \d+%/.test(finStatus||''), finStatus);
+check('bot session stats persisted', await evalJs(
+  "(()=>{const st=JSON.parse(localStorage.getItem('ct:stats')||'{}');return st.botSessions>=1&&st.botAdherence>0;})()"));
 let shot=await send('Page.captureScreenshot',{format:'png'});
+writeFileSync(join(root,'screenshots/bot-opening.png'),Buffer.from(shot.result.data,'base64'));
+
+await evalJs("document.querySelector('[data-tab=today]').click()");
+shot=await send('Page.captureScreenshot',{format:'png'});
 writeFileSync(join(root,'screenshots/today-desktop.png'),Buffer.from(shot.result.data,'base64'));
 await evalJs("document.querySelector('[data-tab=play]').click(); document.getElementById('btnNew').click()");
 await sleep(500);

@@ -10,7 +10,7 @@ const store = {
   get(k, d) { try { const v = localStorage.getItem('ct:' + k); return v ? JSON.parse(v) : d; } catch (e) { return d; } },
   set(k, v) { try { localStorage.setItem('ct:' + k, JSON.stringify(v)); } catch (e) {} }
 };
-let stats = Object.assign({ games:0, wins:0, draws:0, losses:0, cls:{}, quizRight:0, quizWrong:0, puzzlesSolved:0, puzzleRating:1000, estRating:900, reviews:0 }, store.get('stats', {}));
+let stats = Object.assign({ games:0, wins:0, draws:0, losses:0, cls:{}, quizRight:0, quizWrong:0, puzzlesSolved:0, puzzleRating:1000, estRating:900, reviews:0, botSessions:0, botAdherence:0 }, store.get('stats', {}));
 let weak = store.get('weak', null) || ChessTraining.emptyWeak();
 let daily = ChessTraining.rollDaily(store.get('daily', null));
 let mistakes = store.get('mistakes', []);      // {fen,san,bestSan,key,cpLoss,date,opening}
@@ -119,6 +119,7 @@ let classifications={};          // plyIndex -> classify result
 let evalCache={};                // fen -> search result (analysis depth)
 let analysisMode=false, gameOver=false, thinking=false;
 let openingCtx=null;             // {op, ply, quizColor}
+let botCtx=null;                 // stay-in-book bot practice session
 let puzzleCtx=null;              // {pz, step}
 let retryCtx=null;               // {fen,bestUci}
 let endgameCtx=null;             // {eg, player, plies}
@@ -285,7 +286,9 @@ function humanTurn(){
   if(mode==='quiz') return openingCtx && game.turn()===openingCtx.quizColor;
   if(mode==='puzzle') return !!puzzleCtx && puzzleCtx.ready!==false;
   if(mode==='endgame') return !!endgameCtx && game.turn()===endgameCtx.player;
-  if(mode==='learn') return false;
+  if(mode==='bot') return !!botCtx && !botCtx.paused && game.turn()===botCtx.playerColor;
+  if(mode==='learn') return !!openingCtx && openingCtx.ply<openingCtx.op.moves.length &&
+    OpeningPractice.plyColor(openingCtx.ply)===(openingCtx.op.color||'w');
   if(analysisMode) return true;
   return mode==='play' && !gameOver && game.turn()===playerColor;
 }
@@ -318,6 +321,8 @@ function choosePromotion(cand){
 async function doHumanMove(uci){
   selected=null; legalCache=[]; hintSq=[]; viewPly=null;
   if(mode==='quiz') return quizMove(uci);
+  if(mode==='bot') return botPlayerMove(uci);
+  if(mode==='learn') return learnGuess(uci);
   if(mode==='puzzle') return puzzleMove(uci);
   if(mode==='endgame') return endgameMove(uci);
   if(retryCtx) return retryMove(uci);
@@ -373,7 +378,7 @@ function checkEnd(){
 }
 function newGame(){
   mode='play'; analysisMode=false; $('btnAnalysis').textContent='🔬 Analysis: off';
-  game=new Chess(); classifications={}; evalCache={}; lastMove=null; selected=null; viewPly=null; gameOver=false; openingCtx=puzzleCtx=retryCtx=null;
+  game=new Chess(); classifications={}; evalCache={}; lastMove=null; selected=null; viewPly=null; gameOver=false; openingCtx=puzzleCtx=retryCtx=botCtx=null;
   const c=$('colorSel').value;
   playerColor = c==='random' ? (Math.random()<.5?'w':'b') : c;
   orientation=playerColor;
@@ -411,6 +416,7 @@ async function reviewGame(){
       (km.c.bestSan&&km.c.cpLoss>30?' <span class="muted">best: '+km.c.bestSan+'</span>':'')+
       (why?'<div class="muted small">Why: '+why+'</div>':'')+'</div>'; });
   }
+  html+=deviationReviewHtml(h);
   const tip=ChessTraining.coachTip(coachCtx({blunders:myBlunders}));
   html+='<div class="coach"><b>'+tip.title+'</b><br>'+tip.text+'</div>';
   $('reviewOut').innerHTML=html;
@@ -423,7 +429,56 @@ async function reviewGame(){
       $('gameStatus').textContent='Retry: find a better move than '+km.san+'.';
     } else { viewPly=km.ply+1; render(); }
   });
+  const devBtn=document.querySelector('[data-dev-drill]');
+  if(devBtn) devBtn.onclick=()=>{
+    const d=JSON.parse(devBtn.dataset.devDrill);
+    const g2=new Chess(); for(let i=0;i<d.ply;i++) g2.move(h[i].uci);
+    const bookMv=g2.moves({verbose:true}).find(m=>OpeningPractice.norm(m.san)===d.book);
+    retryCtx={fen:g2.fen(),bestUci:bookMv?bookMv.uci:null,bestSan:d.book};
+    game=new Chess(g2.fen()); mode='play'; analysisMode=true; viewPly=null; lastMove=null;
+    orientation=game.turn(); render();
+    $('gameStatus').textContent='Deviation drill: find your book move ('+d.label+' '+d.book+') instead of '+d.played+'.';
+    scrollBoardIntoView();
+  };
   renderMoves(); renderStats();
+}
+/* First-deviation review vs adopted course + repertoire (ChessTempo /
+ * Chess.com Course Check pattern): where did this game leave my lines? */
+function repertoireLines(playerCol){
+  const lines=[];
+  const nc=nextCourseForToday();
+  if(nc.course) for(const hit of ChessCourses.allLessons(nc.course))
+    lines.push({name:hit.unit.title+' — '+hit.lesson.title,family:hit.unit.family,
+      color:hit.lesson.color,moves:hit.lesson.moves,ideas:hit.lesson.intro,
+      goal:hit.lesson.goal,checkpoints:hit.lesson.checkpoints,lessonId:hit.lesson.id,kind:hit.lesson.kind});
+  for(const name of repertoire){ const op=OPENINGS_DATA.find(o=>o.name===name);
+    if(op) lines.push({name:op.name,family:op.family,color:playerCol,moves:op.moves,ideas:op.ideas}); }
+  return lines;
+}
+function deviationReviewHtml(h){
+  const lines=repertoireLines(playerColor).filter(l=>l.color===playerColor);
+  if(!lines.length) return '';
+  const rep=OpeningPractice.deviationReport(lines,h.map(m=>m.san),playerColor);
+  let html='<h4>📖 Repertoire check</h4>';
+  if(!rep.firstDeviation){
+    html+='<p>Stayed in your lines for '+rep.inBookPlies+' plies — adherence '+rep.adherencePct+'%. '+
+      (rep.inBookPlies>=h.length?'Whole game in book.':'Book ended; from there it was middlegame play.')+'</p>';
+    return html;
+  }
+  const d=rep.firstDeviation;
+  const line=lines.find(l=>d.lineNames.includes(l.name));
+  html+='<p>Adherence <b>'+rep.adherencePct+'%</b> ('+rep.playerBookMoves+'/'+rep.playerMovesInBookWindow+
+    ' of your moves in book). First deviation: <b>'+d.label+' '+esc(d.played)+'</b> — '+
+    (d.byPlayer?'you left your repertoire':'your opponent left your lines')+
+    '; book move'+(d.book.length>1?'s':'')+': <b>'+d.book.map(esc).join(' / ')+'</b>'+
+    (d.lineNames.length?' <span class="muted">('+esc(d.lineNames[0])+')</span>':'')+'.</p>';
+  const why=line?OpeningPractice.whyBookMove(line,d.ply):'';
+  if(why) html+='<p class="muted small">Why: '+esc(why)+'</p>';
+  if(d.byPlayer) html+='<div class="row wrap"><button data-dev-drill="'+
+    esc(JSON.stringify({ply:d.ply,book:d.book[0],played:d.played,label:d.label}))+
+    '">🔁 Drill this deviation</button></div>';
+  else html+='<p class="muted small">Opponent sideline not in your lines — play the plan (centre, development, castle), then add an answer if you meet it again.</p>';
+  return html;
 }
 async function retryMove(uci){
   const fen=retryCtx.fen, best=retryCtx.bestUci;
@@ -464,25 +519,51 @@ function checkpointText(lesson,ply){
   return txt;
 }
 function setOpStatus(t){ $('opStatus').textContent=t; const ls=$('learnStatus'); if(ls) ls.textContent=t; }
-function syncLearnBar(){ const bar=$('learnBar'); if(bar) bar.classList.toggle('hidden',!(mode==='learn'||mode==='quiz')); }
+function syncLearnBar(){ const bar=$('learnBar'); if(bar) bar.classList.toggle('hidden',!(mode==='learn'||mode==='quiz'||mode==='bot')); }
 function scrollBoardIntoView(){ const b=$('boardWrap'); if(b&&b.scrollIntoView) b.scrollIntoView({block:'start'}); }
 function startLearn(op,courseRef){
-  mode='learn'; openingCtx={op,ply:0,quizColor:null,course:courseRef||null,mistakes:0};
+  mode='learn'; botCtx=null;
+  openingCtx={op,ply:0,quizColor:null,course:courseRef||null,mistakes:0,guessed:0,revealed:0};
   game=new Chess(); classifications={}; viewPly=null; orientation=op.color||'w'; lastMove=null;
   render(); scrollBoardIntoView();
-  setOpStatus('Learn: '+op.name+'. '+(courseRef?checkpointText(courseRef.lesson,0):'Ideas: '+op.ideas)+' Use Step ▶.');
+  setOpStatus('Learn: '+op.name+'. '+(courseRef?checkpointText(courseRef.lesson,0):'Ideas: '+op.ideas)+
+    ' Guess your side\'s next move on the board before revealing (active recall), or Step ▶ to reveal.');
   if(courseRef){ courseProgress=ChessCourses.markLearned(courseProgress,courseRef.lesson.id); saveAll(); renderCourses(); }
+}
+async function learnGuess(uci){
+  const op=openingCtx.op, expected=op.moves[openingCtx.ply];
+  const probe=new Chess(game.fen()); const mv=probe.move(uci);
+  if(mv && OpeningPractice.norm(mv.san)===OpeningPractice.norm(expected)){
+    openingCtx.guessed++; learnStep(1);
+    setOpStatus('✅ Guessed '+mv.san+' — '+$('opStatus').textContent);
+    // auto-play opponent reply so the next guess is yours again
+    if(openingCtx.ply<op.moves.length && OpeningPractice.plyColor(openingCtx.ply)!==(op.color||'w'))
+      setTimeout(()=>{ learnStep(1); setOpStatus('✅ Guessed '+mv.san+'. '+$('opStatus').textContent); },450);
+  } else {
+    openingCtx.mistakes++;
+    const line=openingCtx.course?openingCtx.course.lesson:op;
+    setOpStatus('❌ Not the book move. '+OpeningPractice.planPrompt(
+      {checkpoints:line.checkpoints,goal:line.goal,ideas:op.ideas},openingCtx.ply)+
+      ' Try again or Step ▶ to reveal.');
+    ChessTraining.recordWeak(weak,{openingFamily:op.family,bad:true}); saveAll();
+  }
 }
 function learnStep(dir){
   if(!openingCtx) return;
   const op=openingCtx.op;
+  if(dir>0 && openingCtx.ply<op.moves.length &&
+     OpeningPractice.plyColor(openingCtx.ply)===(op.color||'w')) openingCtx.revealed++;
   openingCtx.ply=Math.max(0,Math.min(op.moves.length,openingCtx.ply+dir));
   game=new Chess(); lastMove=null;
   for(let i=0;i<openingCtx.ply;i++) lastMove=game.move(op.moves[i]);
   render(); showEvalFor(game.fen());
   const cp=openingCtx.course?checkpointText(openingCtx.course.lesson,openingCtx.ply):'';
+  const myTurn=openingCtx.ply<op.moves.length &&
+    OpeningPractice.plyColor(openingCtx.ply)===(op.color||'w');
   setOpStatus('Move '+openingCtx.ply+'/'+op.moves.length+
-    (openingCtx.ply<op.moves.length?' — next: '+op.moves[openingCtx.ply]:' — line complete. Now quiz it!')+
+    (openingCtx.ply>=op.moves.length?' — line complete. Now quiz it or play it vs the bot! Guessed '+openingCtx.guessed+', revealed '+openingCtx.revealed+'.'
+      :myTurn?' — your guess: play the book move on the board (Step ▶ reveals).'
+      :' — next: '+op.moves[openingCtx.ply])+
     (cp?' '+cp:''));
   if(openingCtx.course&&openingCtx.ply>=op.moves.length){
     courseProgress=ChessCourses.markLearned(courseProgress,openingCtx.course.lesson.id); saveAll(); }
@@ -528,7 +609,7 @@ function quizDone(ok){
     srsAdd('course:'+ctx.course.lesson.id,'Course review: '+ctx.course.unit.title+' — '+ctx.course.lesson.title,'course',ctx.course.lesson.id,res.passed);
     if(res.passed){
       const nxt=ChessCourses.nextLesson(courseProgress,ctx.course.course);
-      setOpStatus('🎉 Passed ('+(ctx.mistakes||0)+' wrong) — '+ctx.course.lesson.title+' mastered. Review in '+res.state.intervalDays+' day(s).'+
+      setOpStatus('🎉 Passed ('+(ctx.mistakes||0)+' wrong) — '+ctx.course.lesson.title+' mastered. Review in '+OpeningPractice.formatInterval(res.state.intervalDays)+'.'+
         (nxt&&!nxt.review?' Next lesson unlocked: '+nxt.lesson.title+'.':' Course path complete or review due next.'));
       completePlan('opening');
     } else {
@@ -542,6 +623,157 @@ function quizDone(ok){
   completePlan('opening');
   renderDrills();
 }
+
+/* ---------- play opening vs bot: stay in book ----------
+ * Chess.com Practice / repertoire-trainer pattern: bot plays book
+ * replies + sidelines/traps from the same course unit (occasionally
+ * leaves book like a real opponent); the moment you deviate, play
+ * pauses with the book move + why, retry-from-deviation or continue. */
+function botLines(op,courseRef){
+  const lines=[];
+  if(courseRef){
+    for(const lesson of courseRef.unit.lessons)
+      lines.push({name:courseRef.unit.title+' — '+lesson.title,family:courseRef.unit.family,
+        color:lesson.color,moves:lesson.moves,ideas:lesson.intro,goal:lesson.goal,
+        checkpoints:lesson.checkpoints,lessonId:lesson.id,kind:lesson.kind});
+  }
+  lines.push({name:op.name,family:op.family,color:op.color||'w',moves:op.moves,ideas:op.ideas,
+    goal:courseRef?courseRef.lesson.goal:'',checkpoints:courseRef?courseRef.lesson.checkpoints:null,
+    lessonId:courseRef?courseRef.lesson.id:null,kind:'main'});
+  // same-family dataset lines give the bot realistic sidelines
+  for(const o of OPENINGS_DATA)
+    if(o.family===op.family && o.name!==op.name)
+      lines.push({name:o.name,family:o.family,color:op.color||'w',moves:o.moves,ideas:o.ideas});
+  return lines;
+}
+function startBotOpening(op,courseRef){
+  mode='bot'; analysisMode=false; gameOver=false;
+  const playerColor=op.color||'w';
+  const lines=botLines(op,courseRef);
+  botCtx={op,course:courseRef||null,playerColor,lines,tree:OpeningPractice.buildTree(lines),
+    mainLine:lines.find(l=>l.moves.join(' ')===op.moves.join(' '))||lines[0],
+    deviations:[],bookMoves:0,playerMoves:0,paused:false,offBook:false,finished:false,
+    startFen:new Chess().fen()};
+  openingCtx={op,ply:0,quizColor:playerColor,course:courseRef||null,mistakes:0};
+  game=new Chess(); classifications={}; viewPly=null; orientation=playerColor; lastMove=null;
+  selected=null; legalCache=[];
+  $('botActions').innerHTML='';
+  render(); scrollBoardIntoView(); syncLearnBar();
+  setOpStatus('🤖 Stay in book: '+op.name+' as '+(playerColor==='w'?'White':'Black')+
+    ' vs level '+level+' bot. Goal: follow your repertoire — bot plays book replies, sidelines and traps, and sometimes leaves book. '+
+    (courseRef?'Goal: '+courseRef.lesson.goal:'Ideas: '+op.ideas));
+  if(game.turn()!==playerColor) setTimeout(botReply,500);
+}
+function botStatus(extra){
+  const b=botCtx; if(!b) return;
+  const pct=b.playerMoves?Math.round(b.bookMoves/b.playerMoves*100):100;
+  setOpStatus((extra?extra+' ':'')+'Adherence '+pct+'% ('+b.bookMoves+'/'+b.playerMoves+
+    ' book moves'+(b.deviations.length?', '+b.deviations.length+' deviation(s)':'')+').');
+}
+async function botReply(){
+  const b=botCtx; if(!b||b.paused||b.finished||game.isGameOver()) return;
+  const prefix=game.history();
+  let san=null, kind='engine';
+  if(!b.offBook){
+    const mainSan=b.mainLine.moves[prefix.length];
+    const choice=OpeningPractice.chooseBotReply(b.tree,prefix,{mainSan});
+    if(choice.kind==='offbook'){
+      b.offBook=true;
+      botStatus('⚠ Bot left your book on '+OpeningPractice.moveLabel(prefix.length)+
+        ' — like a real opponent. No book move now: play the plan (centre, development, castle; '+
+        (b.course?b.course.unit.breaks[0]:'your pawn break')+').');
+    } else if(choice.san){
+      san=choice.san; kind=choice.kind;
+    } else {
+      // book exhausted: continue as a normal engine game from here
+      b.offBook=true;
+      botStatus('📖 Book complete — you stayed in your lines. Playing on vs the engine; finish or review adherence.');
+    }
+  }
+  if(!san){
+    thinking=true;
+    const r=await engineSearch(game.fen(),{skill:level});
+    thinking=false;
+    if(!botCtx||botCtx!==b) return;
+    san=r.bestmove; // uci
+    const mv=game.move(san); if(!mv) return finishBotSession('game over');
+    lastMove=mv; render(); showEvalFor(game.fen());
+  } else {
+    const mv=game.move(san); if(!mv){ b.offBook=true; return botReply(); }
+    lastMove=mv; render(); showEvalFor(game.fen());
+    if(kind==='sideline') botStatus('Bot played a sideline: '+mv.san+'. Find your book reply.');
+  }
+  if(game.isGameOver()) finishBotSession('game over');
+  else if(!b.offBook && game.history().length>=30) finishBotSession('opening complete (15 moves)');
+}
+async function botPlayerMove(uci){
+  const b=botCtx; if(!b||b.paused) return;
+  const prefix=game.history(), ply=prefix.length;
+  const probe=new Chess(game.fen()); const mv=probe.move(uci); if(!mv) return;
+  b.playerMoves++;
+  if(!b.offBook){
+    const conts=OpeningPractice.continuations(b.tree,prefix);
+    if(conts.length && !conts.some(c=>OpeningPractice.norm(c.san)===OpeningPractice.norm(mv.san))){
+      // deviation: pause BEFORE playing it, teach, offer retry/continue
+      b.paused=true;
+      const book=conts.map(c=>c.san);
+      const why=OpeningPractice.whyBookMove(b.mainLine,ply);
+      b.deviations.push({ply,label:OpeningPractice.moveLabel(ply),played:mv.san,book});
+      ChessTraining.recordWeak(weak,{openingFamily:b.op.family,bad:true});
+      if(b.course) srsAdd('course:'+b.course.lesson.id,
+        'Course review: '+b.course.unit.title+' — '+b.course.lesson.title,'course',b.course.lesson.id,false);
+      saveAll(); renderDrills();
+      botStatus('❌ Deviation on '+OpeningPractice.moveLabel(ply)+' '+mv.san+
+        ' — your book move'+(book.length>1?'s are':' is')+' '+book.join(' / ')+'.'+(why?' Why: '+why:''));
+      $('botActions').innerHTML=
+        '<button id="botRetry" class="primary">↩ Retry from deviation</button>'+
+        '<button id="botPlayBook">▶ Play book move '+esc(book[0])+'</button>'+
+        '<button id="botContinue">Continue anyway</button>'+
+        '<button id="botFinish">Finish & score</button>';
+      $('botRetry').onclick=()=>{ b.paused=false; b.playerMoves--; $('botActions').innerHTML='';
+        botStatus('Retry: find '+book[0]+' here.'); render(); };
+      $('botPlayBook').onclick=async()=>{ b.paused=false; b.playerMoves--; $('botActions').innerHTML='';
+        const bm=game.moves({verbose:true}).find(m=>OpeningPractice.norm(m.san)===OpeningPractice.norm(book[0]));
+        if(bm) await botPlayerMove(bm.uci); };
+      $('botContinue').onclick=async()=>{ b.paused=false; b.offBook=true; $('botActions').innerHTML='';
+        lastMove=game.move(uci); render(); botStatus('Continuing off-book — play the plan, review after.');
+        if(game.isGameOver()) finishBotSession('game over'); else await botReply(); };
+      $('botFinish').onclick=()=>finishBotSession('stopped at deviation');
+      render();
+      return;
+    }
+    if(conts.length) b.bookMoves++;
+    else b.offBook=true; // book exhausted on our move too
+  }
+  lastMove=game.move(uci); render(); showEvalFor(game.fen());
+  ChessTraining.recordWeak(weak,{openingFamily:b.op.family,bad:false});
+  if(game.isGameOver()) return finishBotSession('game over');
+  if(!b.offBook && game.history().length>=b.mainLine.moves.length &&
+     !OpeningPractice.continuations(b.tree,game.history()).length)
+    return finishBotSession('line complete');
+  botStatus('✅ Book move '+mv.san+'.');
+  await botReply();
+}
+function finishBotSession(reason){
+  const b=botCtx; if(!b||b.finished) return;
+  b.finished=true; b.paused=false;
+  const pct=b.playerMoves?Math.round(b.bookMoves/b.playerMoves*100):100;
+  stats.botSessions=(stats.botSessions||0)+1;
+  stats.botAdherence=(stats.botAdherence||0)+pct;
+  if(b.course && pct>=80 && !b.deviations.length)
+    srsAdd('course:'+b.course.lesson.id,'Course review: '+b.course.unit.title+' — '+b.course.lesson.title,'course',b.course.lesson.id,true);
+  completePlan('opening'); saveAll(); renderDrills(); renderToday(); renderStats();
+  botStatus('🏁 Bot practice finished ('+reason+'): adherence '+pct+'%, '+
+    b.deviations.length+' deviation(s)'+
+    (b.deviations.length?' — first: '+b.deviations[0].label+' '+b.deviations[0].played+
+      ' instead of '+b.deviations[0].book.join('/')+'. It is scheduled as a review drill.':
+      ' — clean repertoire play.'));
+  $('botActions').innerHTML='<button id="botAgain" class="primary">🤖 Play it again</button>'+
+    '<button id="botQuiz">Quiz this line</button>';
+  $('botAgain').onclick=()=>startBotOpening(b.op,b.course);
+  $('botQuiz').onclick=()=>startQuiz(b.op,b.playerColor,b.course);
+}
+
 function renderRepertoire(){
   $('repertoire').innerHTML = repertoire.length ? repertoire.map(name=>{
     const op=OPENINGS_DATA.find(o=>o.name===name); if(!op) return '';
@@ -552,7 +784,10 @@ function renderRepertoire(){
 }
 function renderDrills(){
   const now=Date.now();
-  const due=Object.entries(srs).filter(([,v])=>v.due<=now).sort((a,b)=>a[1].due-b[1].due);
+  const dueRaw=Object.entries(srs).filter(([,v])=>v.due<=now).sort((a,b)=>a[1].due-b[1].due)
+    .map(([k,v])=>({k,v,group:(v.kind==='course'&&ChessCourses.findLesson(v.ref))
+      ?ChessCourses.findLesson(v.ref).unit.family:v.kind}));
+  const due=OpeningPractice.interleave(dueRaw).map(o=>[o.k,o.v]);
   $('drills').innerHTML = due.length ? due.slice(0,10).map(([k,v])=>
     '<div class="keyMoment" data-drill="'+k.replace(/"/g,'&quot;')+'">🔁 '+v.label+'</div>').join('')
     : 'No drills due. Quiz an opening or review a game to create drills.';
@@ -589,6 +824,7 @@ function startCourseLesson(hit,how){
   $('opMoves').textContent=op.pgn;
   renderCourses();
   if(how==='quiz') startQuiz(op,hit.lesson.color,hit);
+  else if(how==='bot') startBotOpening(op,hit);
   else startLearn(op,hit);
 }
 function adoptCourse(course){
@@ -641,7 +877,7 @@ function renderCourseDetail(){
   const pr=ChessCourses.courseProgress(courseProgress,course);
   const now=Date.now();
   let html='<h3>'+esc(course.title)+' — '+esc(course.band)+'</h3><p class="muted">'+esc(course.why)+'</p>'+
-    '<p class="muted small">'+pr.mastered+'/'+pr.total+' lessons mastered · quiz gate: pass each lesson (≤2 wrong) to unlock the next · reviews return 1/3/7/14/30 days out.</p>';
+    '<p class="muted small">'+pr.mastered+'/'+pr.total+' lessons mastered · quiz gate: pass each lesson (≤2 wrong) to unlock the next · reviews return 4h → 1/3/7/14/30/90/180 days out (interleaved with other openings).</p>';
   for(const unit of course.units){
     html+='<div class="unitBlock"><h4>'+esc(unit.slot)+': '+esc(unit.title)+'</h4>'+
       '<div class="muted small">'+esc(unit.why)+'</div>'+
@@ -661,7 +897,8 @@ function renderCourseDetail(){
         (st&&st.attempts?' · best '+st.bestMistakes+' wrong':'')+(due?' · review due':'')+'</span>'+
         '<br><span class="muted small">'+esc(lesson.goal)+'</span></span>'+
         '<button data-lesson-learn="'+lesson.id+'">Learn</button>'+
-        '<button data-lesson-quiz="'+lesson.id+'"'+(unlocked||mastered?'':' disabled title="Pass the previous lesson quiz first"')+'>Quiz</button></div>';
+        '<button data-lesson-quiz="'+lesson.id+'"'+(unlocked||mastered?'':' disabled title="Pass the previous lesson quiz first"')+'>Quiz</button>'+
+        '<button data-lesson-bot="'+lesson.id+'">🤖 Vs bot</button></div>';
     }
     html+='</div>';
   }
@@ -670,6 +907,8 @@ function renderCourseDetail(){
     const hit=ChessCourses.findLesson(el.dataset.lessonLearn); if(hit) startCourseLesson(hit,'learn'); });
   document.querySelectorAll('[data-lesson-quiz]').forEach(el=>el.onclick=()=>{
     const hit=ChessCourses.findLesson(el.dataset.lessonQuiz); if(hit) startCourseLesson(hit,'quiz'); });
+  document.querySelectorAll('[data-lesson-bot]').forEach(el=>el.onclick=()=>{
+    const hit=ChessCourses.findLesson(el.dataset.lessonBot); if(hit) startCourseLesson(hit,'bot'); });
 }
 function nextCourseForToday(){
   const rec=ChessCourses.recommendCourse(stats.estRating,weak,courseProgress);
@@ -759,6 +998,7 @@ function renderStats(){
     '<tr><td>Games vs engine</td><td>'+stats.games+' ('+stats.wins+'W '+stats.draws+'D '+stats.losses+'L)</td></tr>'+
     '<tr><td>Game reviews</td><td>'+stats.reviews+'</td></tr>'+
     '<tr><td>Opening quiz</td><td>'+stats.quizRight+' right / '+stats.quizWrong+' wrong</td></tr>'+
+    '<tr><td>Bot opening practice</td><td>'+(stats.botSessions||0)+' sessions'+(stats.botSessions?' · avg adherence '+Math.round(stats.botAdherence/stats.botSessions)+'%':'')+'</td></tr>'+
     '<tr><td>Puzzles solved</td><td>'+stats.puzzlesSolved+' (rating ~'+stats.puzzleRating+')</td></tr></table>'+
     (cls?'<h3>Your move ranks (all games)</h3><table class="stats">'+cls+'</table>':'');
   $('mistakes').innerHTML = mistakes.length ? mistakes.slice(0,15).map((m,i)=>
@@ -991,10 +1231,11 @@ $('familySel').onchange=renderOpeningList;
 $('opLearn').onclick=()=>selectedOpening&&startLearn(selectedOpening,openingCtx&&openingCtx.course);
 $('opQuizW').onclick=()=>selectedOpening&&startQuiz(selectedOpening,'w',openingCtx&&openingCtx.course);
 $('opQuizB').onclick=()=>selectedOpening&&startQuiz(selectedOpening,'b',openingCtx&&openingCtx.course);
+$('opBot').onclick=()=>selectedOpening&&startBotOpening(selectedOpening,openingCtx&&openingCtx.course);
 $('opSave').onclick=()=>{ if(selectedOpening&&!repertoire.includes(selectedOpening.name)){ repertoire.push(selectedOpening.name); saveAll(); renderRepertoire(); } };
 $('opPrev').onclick=()=>learnStep(-1);
 $('opNext').onclick=()=>learnStep(1);
-$('opExit').onclick=()=>{ mode='play'; openingCtx=null; newGame(); syncLearnBar(); };
+$('opExit').onclick=()=>{ mode='play'; openingCtx=null; botCtx=null; newGame(); syncLearnBar(); };
 $('learnPrev').onclick=()=>learnStep(-1);
 $('learnNext').onclick=()=>learnStep(1);
 $('learnExit').onclick=()=>$('opExit').click();

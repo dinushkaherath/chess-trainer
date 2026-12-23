@@ -25,7 +25,7 @@ until they stick.
   King's Indian, Catalan) · Advanced 1800+ (English, deep Ruy,
   deep Najdorf, Nimzo/QID, Grünfeld). 54 lessons, quiz gate
   (pass with ≤2 wrong to unlock the next), mastery + review scheduling
-  (1/3/7/14/30 days), one-click **adopt as my repertoire**, and the
+  (4h → 1/3/7/14/30/90/180 days, MoveTrainer-style ladder), one-click **adopt as my repertoire**, and the
   daily plan points at your next lesson / review due. Recommendation
   follows your estimated rating and weakest opening family.
 - **Openings trainer** — 433 named lines / 46 families (Sicilian, Ruy Lopez,
@@ -33,6 +33,19 @@ until they stick.
   the ideas behind each. **Learn** step-by-step, **Quiz** as White or Black
   (play the book moves from memory), save a **repertoire**, and get
   **spaced-repetition drills** when a line is due.
+- **Play opening vs bot (stay in book)** — from any course lesson or
+  opening: the bot plays book replies, sidelines/traps from the same
+  course unit, and occasionally leaves book like a real opponent.
+  The moment you deviate, play pauses with the move number, the book
+  move and why — retry from the deviation, play the book move, or
+  continue anyway. Adherence % scored per session (Progress tab).
+  Learn mode also asks you to **guess your next move before
+  revealing it** (active recall). Methods + sources:
+  [docs/OPENING-LEARNING-RESEARCH.md](docs/OPENING-LEARNING-RESEARCH.md).
+- **Repertoire check in game review** — first deviation from your
+  adopted course/repertoire (yours or the opponent's), book
+  alternative, why, and a one-tap drill of that position. Due drills
+  are **interleaved** across openings/families, not blocked.
 - **Game review** — accuracy %, classification counts, key moments; tap a
   mistake to **retry the position** and find the better move.
 - **Mistake notebook + drills** — your mistakes/blunders are saved and

@@ -642,7 +642,7 @@
     return progress;
   }
   /* Quiz gate: pass = complete the line with at most 2 wrong moves.
-   * Passing masters the lesson and schedules review 1/3/7/14/30d out
+   * Passing masters the lesson and schedules review on an expanding ladder (4h, 1/3/7/14/30/90/180d, MoveTrainer-style)
    * by consecutive passes; failing schedules a retry tomorrow and
    * keeps the next lesson locked. */
   function recordQuiz(progress, lessonId, mistakes, now) {
@@ -657,7 +657,7 @@
     if (passed) {
       s.passes = (s.passes || 0) + 1;
       s.masteredAt = s.masteredAt || now;
-      const intervals = [1, 3, 7, 14, 30];
+      const intervals = [4/24, 1, 3, 7, 14, 30, 90, 180];
       s.intervalDays = intervals[Math.min(s.passes - 1, intervals.length - 1)];
       s.dueAt = now + s.intervalDays * DAY;
     } else {
